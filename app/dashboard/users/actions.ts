@@ -138,8 +138,10 @@ export async function createUser(formData: FormData) {
 // UPDATE USER
 // ==========================================
 
+
 export async function updateUser(formData: FormData) {
-  await requireAdmin();
+  // Validasi ADMIN dan ambil session
+  const session = await requireAdmin();
 
   const id = String(formData.get("id") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim();
@@ -178,6 +180,7 @@ export async function updateUser(formData: FormData) {
     redirect(`${errorUrl}password`);
   }
 
+  // Ambil data pengguna sebelum perubahan
   const existingUser = await prisma.user.findFirst({
     where: {
       id,
@@ -185,6 +188,11 @@ export async function updateUser(formData: FormData) {
     },
     select: {
       id: true,
+      name: true,
+      username: true,
+      email: true,
+      role: true,
+      isActive: true,
     },
   });
 
@@ -192,6 +200,7 @@ export async function updateUser(formData: FormData) {
     redirect("/dashboard/users?error=notfound");
   }
 
+  // Siapkan data terbaru
   const data = {
     name,
     username,
@@ -203,9 +212,42 @@ export async function updateUser(formData: FormData) {
   };
 
   try {
-    await prisma.user.update({
+    // Perbarui pengguna dan ambil data setelah perubahan
+    const updatedUser = await prisma.user.update({
       where: { id },
       data,
+      select: {
+        id: true,
+        name: true,
+        username: true,
+        email: true,
+        role: true,
+        isActive: true,
+      },
+    });
+
+    // Catat aktivitas UPDATE USER
+    await createAuditLog({
+      userId: session.user.id,
+      action: "UPDATE",
+      entityType: "USER",
+      entityId: updatedUser.id,
+
+      oldValues: {
+        name: existingUser.name,
+        username: existingUser.username,
+        email: existingUser.email,
+        role: existingUser.role,
+        isActive: existingUser.isActive,
+      },
+
+      newValues: {
+        name: updatedUser.name,
+        username: updatedUser.username,
+        email: updatedUser.email,
+        role: updatedUser.role,
+        isActive: updatedUser.isActive,
+      },
     });
   } catch (error: unknown) {
     if (
@@ -226,9 +268,11 @@ export async function updateUser(formData: FormData) {
   redirect("/dashboard/users?success=updated");
 }
 
+
 // ==========================================
 // UPDATE USER STATUS
 // ==========================================
+
 
 export async function updateUserStatus(formData: FormData) {
   const session = await requireAdmin();
@@ -242,10 +286,12 @@ export async function updateUserStatus(formData: FormData) {
 
   const isActive = isActiveValue === "true";
 
+  // ADMIN tidak boleh menonaktifkan akun sendiri
   if (!isActive && id === session.user.id) {
     redirect("/dashboard/users?error=self");
   }
 
+  // Ambil data pengguna sebelum perubahan
   const targetUser = await prisma.user.findFirst({
     where: {
       id,
@@ -262,6 +308,7 @@ export async function updateUserStatus(formData: FormData) {
     redirect("/dashboard/users?error=notfound");
   }
 
+  // Cegah penonaktifan ADMIN terakhir
   if (
     !isActive &&
     targetUser.isActive &&
@@ -280,10 +327,38 @@ export async function updateUserStatus(formData: FormData) {
     }
   }
 
-  await prisma.user.update({
+  // Hindari mencatat aktivitas jika status tidak berubah
+  if (targetUser.isActive === isActive) {
+    redirect(
+      `/dashboard/users?success=${isActive ? "activated" : "deactivated"}`
+    );
+  }
+
+  // Perbarui status pengguna
+  const updatedUser = await prisma.user.update({
     where: { id },
     data: {
       isActive,
+    },
+    select: {
+      id: true,
+      isActive: true,
+    },
+  });
+
+  // Catat aktivitas perubahan status
+  await createAuditLog({
+    userId: session.user.id,
+    action: isActive ? "ACTIVATE" : "DEACTIVATE",
+    entityType: "USER",
+    entityId: updatedUser.id,
+
+    oldValues: {
+      isActive: targetUser.isActive,
+    },
+
+    newValues: {
+      isActive: updatedUser.isActive,
     },
   });
 
@@ -294,9 +369,11 @@ export async function updateUserStatus(formData: FormData) {
   );
 }
 
+
 // ==========================================
 // DELETE USER (SOFT DELETE)
 // ==========================================
+
 
 export async function deleteUser(formData: FormData) {
   const session = await requireAdmin();
@@ -311,6 +388,7 @@ export async function deleteUser(formData: FormData) {
     redirect("/dashboard/users?error=self");
   }
 
+  // Ambil data pengguna sebelum dihapus
   const targetUser = await prisma.user.findFirst({
     where: {
       id,
@@ -318,6 +396,9 @@ export async function deleteUser(formData: FormData) {
     },
     select: {
       id: true,
+      name: true,
+      username: true,
+      email: true,
       role: true,
       isActive: true,
     },
@@ -327,6 +408,7 @@ export async function deleteUser(formData: FormData) {
     redirect("/dashboard/users?error=notfound");
   }
 
+  // Pastikan masih ada minimal satu ADMIN aktif
   if (
     targetUser.role === "ADMIN" &&
     targetUser.isActive
@@ -344,11 +426,42 @@ export async function deleteUser(formData: FormData) {
     }
   }
 
-  await prisma.user.update({
+  // Proses Soft Delete
+  const deletedAt = new Date();
+
+  const deletedUser = await prisma.user.update({
     where: { id },
     data: {
-      deletedAt: new Date(),
+      deletedAt,
       isActive: false,
+    },
+    select: {
+      id: true,
+      isActive: true,
+      deletedAt: true,
+    },
+  });
+
+  // Catat aktivitas ke Audit Log
+  await createAuditLog({
+    userId: session.user.id,
+    action: "DELETE",
+    entityType: "USER",
+    entityId: deletedUser.id,
+    oldValues: {
+      name: targetUser.name,
+      username: targetUser.username,
+      email: targetUser.email,
+      role: targetUser.role,
+      isActive: targetUser.isActive,
+    },
+    newValues: {
+      name: targetUser.name,
+      username: targetUser.username,
+      email: targetUser.email,
+      role: targetUser.role,
+      isActive: deletedUser.isActive,
+      deletedAt: deletedUser.deletedAt,
     },
   });
 
@@ -356,3 +469,4 @@ export async function deleteUser(formData: FormData) {
 
   redirect("/dashboard/users?success=deleted");
 }
+
