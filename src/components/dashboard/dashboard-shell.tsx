@@ -22,6 +22,7 @@ import {
   LogOut,
   School,
   ChevronRight,
+  History,
 } from "lucide-react";
 
 type UserRole = "ADMIN" | "SARPRAS" | "TEACHER" | "PRINCIPAL";
@@ -37,13 +38,14 @@ type DashboardShellProps = {
 
 const navigation = {
   ADMIN: [
-    { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-    { label: "Manajemen Pengguna", href: "/dashboard/users", icon: Users },
-    { label: "Data Inventaris", href: "/dashboard/assets", icon: Package },
-    { label: "Kategori", href: "/dashboard/categories", icon: Tags },
-    { label: "Gedung & Ruangan", href: "/dashboard/rooms", icon: Building2 },
-    { label: "Laporan", href: "/dashboard/reports", icon: FileBarChart },
-    { label: "Pengaturan", href: "/dashboard/settings", icon: Settings },
+  { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+  { label: "Manajemen Pengguna", href: "/dashboard/users", icon: Users },
+  { label: "Riwayat Aktivitas", href: "/dashboard/audit-logs", icon: History },
+  { label: "Data Inventaris", href: "/dashboard/assets", icon: Package },
+  { label: "Kategori", href: "/dashboard/categories", icon: Tags },
+  { label: "Gedung & Ruangan", href: "/dashboard/rooms", icon: Building2 },
+  { label: "Laporan", href: "/dashboard/reports", icon: FileBarChart },
+  { label: "Pengaturan", href: "/dashboard/settings", icon: Settings },
   ],
   SARPRAS: [
     { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
