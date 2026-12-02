@@ -1,0 +1,601 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum UserRole {
+  ADMIN
+  SARPRAS
+  TEACHER
+  PRINCIPAL
+
+  @@map("user_role")
+}
+
+enum RoomStatus {
+  ACTIVE
+  INACTIVE
+
+  @@map("room_status")
+}
+
+enum AssetCondition {
+  GOOD
+  MINOR_DAMAGE
+  MAJOR_DAMAGE
+
+  @@map("asset_condition")
+}
+
+enum AssetStatus {
+  AVAILABLE
+  BORROWED
+  MAINTENANCE
+  DISPOSED
+
+  @@map("asset_status")
+}
+
+enum BorrowingStatus {
+  PENDING
+  APPROVED
+  BORROWED
+  RETURNED
+  REJECTED
+  CANCELLED
+  OVERDUE
+
+  @@map("borrowing_status")
+}
+
+enum MaintenanceSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+
+  @@map("maintenance_severity")
+}
+
+enum MaintenanceStatus {
+  REPORTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+
+  @@map("maintenance_status")
+}
+
+enum MutationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
+
+  @@map("mutation_status")
+}
+
+enum ProcurementStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+  ORDERED
+  PARTIALLY_RECEIVED
+  COMPLETED
+  CANCELLED
+
+  @@map("procurement_status")
+}
+
+enum DisposalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
+
+  @@map("disposal_status")
+}
+
+// ==========================================
+// 1. USERS
+// ==========================================
+
+model User {
+  id           String    @id @default(uuid()) @db.Char(36)
+  name         String    @db.VarChar(150)
+  username     String    @unique @db.VarChar(50)
+  email        String    @unique @db.VarChar(150)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  role         UserRole  @default(TEACHER)
+  isActive     Boolean   @default(true) @map("is_active")
+  deletedAt    DateTime? @map("deleted_at") @db.DateTime(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  // Relasi aset
+  createdAssets Asset[] @relation("AssetCreator")
+
+  // Relasi ruangan
+  responsibleRooms Room[] @relation("RoomResponsible")
+
+  // Relasi penempatan aset
+  assignedPlacements AssetPlacement[] @relation("PlacementAssigner")
+
+  // Relasi peminjaman
+  borrowings         Borrowing[] @relation("Borrower")
+  approvedBorrowings Borrowing[] @relation("BorrowingApprover")
+
+  // Relasi pemeliharaan
+  maintenanceReports   MaintenanceReport[]  @relation("MaintenanceReporter")
+  maintenanceHistories MaintenanceHistory[] @relation("MaintenancePerformer")
+
+  // Relasi mutasi
+  requestedMutations Mutation[] @relation("MutationRequester")
+  approvedMutations  Mutation[] @relation("MutationApprover")
+
+  // Relasi pengadaan
+  requestedProcurements Procurement[] @relation("ProcurementRequester")
+  approvedProcurements  Procurement[] @relation("ProcurementApprover")
+
+  // Relasi penghapusan
+  requestedDisposals Disposal[] @relation("DisposalRequester")
+  approvedDisposals  Disposal[] @relation("DisposalApprover")
+
+  // Relasi notifikasi dan audit
+  notifications Notification[]
+  auditLogs     AuditLog[]
+
+  @@map("users")
+}
+
+// ==========================================
+// 2. CATEGORIES
+// ==========================================
+
+model Category {
+  id          String  @id @default(uuid()) @db.Char(36)
+  name        String  @db.VarChar(100)
+  code        String  @unique @db.VarChar(30)
+  description String? @db.Text
+
+  assets           Asset[]
+  procurementItems ProcurementItem[]
+
+  @@map("categories")
+}
+
+// ==========================================
+// 3. BUILDINGS
+// ==========================================
+
+model Building {
+  id          String  @id @default(uuid()) @db.Char(36)
+  name        String  @db.VarChar(150)
+  code        String  @unique @db.VarChar(30)
+  description String? @db.Text
+
+  rooms Room[]
+
+  @@map("buildings")
+}
+
+// ==========================================
+// 4. ROOMS
+// ==========================================
+
+model Room {
+  id                String     @id @default(uuid()) @db.Char(36)
+  buildingId        String     @map("building_id") @db.Char(36)
+  responsibleUserId String?    @map("responsible_user_id") @db.Char(36)
+  name              String     @db.VarChar(150)
+  code              String     @unique @db.VarChar(30)
+  floor             Int        @default(1)
+  status            RoomStatus @default(ACTIVE)
+
+  building        Building @relation(fields: [buildingId], references: [id], onDelete: Restrict)
+  responsibleUser User?    @relation("RoomResponsible", fields: [responsibleUserId], references: [id], onDelete: SetNull)
+
+  placements           AssetPlacement[]
+  sourceMutations      MutationItem[]   @relation("MutationSourceRoom")
+  destinationMutations MutationItem[]   @relation("MutationDestinationRoom")
+
+  @@index([buildingId])
+  @@index([responsibleUserId])
+  @@map("rooms")
+}
+
+// ==========================================
+// 5. ASSETS
+// ==========================================
+
+model Asset {
+  id                String         @id @default(uuid()) @db.Char(36)
+  categoryId        String         @map("category_id") @db.Char(36)
+  createdBy         String         @map("created_by") @db.Char(36)
+  assetCode         String         @unique @map("asset_code") @db.VarChar(50)
+  name              String         @db.VarChar(150)
+  brand             String?        @db.VarChar(100)
+  model             String?        @db.VarChar(100)
+  serialNumber      String?        @map("serial_number") @db.VarChar(100)
+  acquisitionDate   DateTime?      @map("acquisition_date") @db.Date
+  acquisitionSource String?        @map("acquisition_source") @db.VarChar(150)
+  acquisitionCost   Decimal?       @map("acquisition_cost") @db.Decimal(15, 2)
+  condition         AssetCondition @default(GOOD)
+  status            AssetStatus    @default(AVAILABLE)
+  photoUrl          String?        @map("photo_url") @db.VarChar(500)
+  description       String?        @db.Text
+  createdAt         DateTime       @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.DateTime(3)
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  creator  User     @relation("AssetCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+
+  placements         AssetPlacement[]
+  borrowingItems     BorrowingItem[]
+  maintenanceReports MaintenanceReport[]
+  mutationItems      MutationItem[]
+  disposalItems      DisposalItem[]
+
+  @@index([categoryId])
+  @@index([createdBy])
+  @@index([status])
+  @@index([condition])
+  @@map("assets")
+}
+
+// ==========================================
+// 6. ASSET PLACEMENTS
+// ==========================================
+
+model AssetPlacement {
+  id         String    @id @default(uuid()) @db.Char(36)
+  assetId    String    @map("asset_id") @db.Char(36)
+  roomId     String    @map("room_id") @db.Char(36)
+  assignedBy String    @map("assigned_by") @db.Char(36)
+  startDate  DateTime  @map("start_date") @db.DateTime(3)
+  endDate    DateTime? @map("end_date") @db.DateTime(3)
+  notes      String?   @db.Text
+
+  asset    Asset @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  room     Room  @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  assigner User  @relation("PlacementAssigner", fields: [assignedBy], references: [id], onDelete: Restrict)
+
+  @@index([assetId])
+  @@index([roomId])
+  @@index([assignedBy])
+  @@index([endDate])
+  @@map("asset_placements")
+}
+
+// ==========================================
+// 7. BORROWINGS
+// ==========================================
+
+model Borrowing {
+  id                 String          @id @default(uuid()) @db.Char(36)
+  borrowerId         String          @map("borrower_id") @db.Char(36)
+  approvedBy         String?         @map("approved_by") @db.Char(36)
+  borrowingCode      String          @unique @map("borrowing_code") @db.VarChar(50)
+  purpose            String          @db.Text
+  borrowDate         DateTime        @map("borrow_date") @db.DateTime(3)
+  expectedReturnDate DateTime        @map("expected_return_date") @db.DateTime(3)
+  approvedAt         DateTime?       @map("approved_at") @db.DateTime(3)
+  status             BorrowingStatus @default(PENDING)
+  notes              String?         @db.Text
+
+  borrower User  @relation("Borrower", fields: [borrowerId], references: [id], onDelete: Restrict)
+  approver User? @relation("BorrowingApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
+
+  items BorrowingItem[]
+
+  @@index([borrowerId])
+  @@index([approvedBy])
+  @@index([status])
+  @@index([expectedReturnDate])
+  @@map("borrowings")
+}
+
+// ==========================================
+// 8. BORROWING ITEMS
+// ==========================================
+
+model BorrowingItem {
+  id              String          @id @default(uuid()) @db.Char(36)
+  borrowingId     String          @map("borrowing_id") @db.Char(36)
+  assetId         String          @map("asset_id") @db.Char(36)
+  conditionBefore AssetCondition  @map("condition_before")
+  conditionAfter  AssetCondition? @map("condition_after")
+  returnedAt      DateTime?       @map("returned_at") @db.DateTime(3)
+  notes           String?         @db.Text
+
+  borrowing Borrowing @relation(fields: [borrowingId], references: [id], onDelete: Restrict)
+  asset     Asset     @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@index([borrowingId])
+  @@index([assetId])
+  @@index([returnedAt])
+  @@map("borrowing_items")
+}
+
+// ==========================================
+// 9. MAINTENANCE REPORTS
+// ==========================================
+
+model MaintenanceReport {
+  id          String              @id @default(uuid()) @db.Char(36)
+  assetId     String              @map("asset_id") @db.Char(36)
+  reporterId  String              @map("reporter_id") @db.Char(36)
+  reportCode  String              @unique @map("report_code") @db.VarChar(50)
+  description String              @db.Text
+  severity    MaintenanceSeverity
+  status      MaintenanceStatus   @default(REPORTED)
+  reportedAt  DateTime            @default(now()) @map("reported_at") @db.DateTime(3)
+  completedAt DateTime?           @map("completed_at") @db.DateTime(3)
+
+  asset    Asset @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  reporter User  @relation("MaintenanceReporter", fields: [reporterId], references: [id], onDelete: Restrict)
+
+  histories MaintenanceHistory[]
+
+  @@index([assetId])
+  @@index([reporterId])
+  @@index([status])
+  @@map("maintenance_reports")
+}
+
+// ==========================================
+// 10. MAINTENANCE HISTORIES
+// ==========================================
+
+model MaintenanceHistory {
+  id                  String   @id @default(uuid()) @db.Char(36)
+  maintenanceReportId String   @map("maintenance_report_id") @db.Char(36)
+  performedBy         String   @map("performed_by") @db.Char(36)
+  vendorId            String?  @map("vendor_id") @db.Char(36)
+  action              String   @db.Text
+  cost                Decimal? @db.Decimal(15, 2)
+  performedAt         DateTime @map("performed_at") @db.DateTime(3)
+  notes               String?  @db.Text
+
+  maintenanceReport MaintenanceReport @relation(fields: [maintenanceReportId], references: [id], onDelete: Restrict)
+  performer         User              @relation("MaintenancePerformer", fields: [performedBy], references: [id], onDelete: Restrict)
+  vendor            Vendor?           @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+
+  @@index([maintenanceReportId])
+  @@index([performedBy])
+  @@index([vendorId])
+  @@map("maintenance_histories")
+}
+
+// ==========================================
+// 11. MUTATIONS
+// ==========================================
+
+model Mutation {
+  id           String         @id @default(uuid()) @db.Char(36)
+  requestedBy  String         @map("requested_by") @db.Char(36)
+  approvedBy   String?        @map("approved_by") @db.Char(36)
+  mutationCode String         @unique @map("mutation_code") @db.VarChar(50)
+  mutationDate DateTime       @map("mutation_date") @db.DateTime(3)
+  status       MutationStatus @default(PENDING)
+  reason       String         @db.Text
+  notes        String?        @db.Text
+
+  requester User  @relation("MutationRequester", fields: [requestedBy], references: [id], onDelete: Restrict)
+  approver  User? @relation("MutationApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
+
+  items MutationItem[]
+
+  @@index([requestedBy])
+  @@index([approvedBy])
+  @@index([status])
+  @@map("mutations")
+}
+
+// ==========================================
+// 12. MUTATION ITEMS
+// ==========================================
+
+model MutationItem {
+  id         String  @id @default(uuid()) @db.Char(36)
+  mutationId String  @map("mutation_id") @db.Char(36)
+  assetId    String  @map("asset_id") @db.Char(36)
+  fromRoomId String? @map("from_room_id") @db.Char(36)
+  toRoomId   String? @map("to_room_id") @db.Char(36)
+  notes      String? @db.Text
+
+  mutation Mutation @relation(fields: [mutationId], references: [id], onDelete: Restrict)
+  asset    Asset    @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  sourceRoom      Room? @relation("MutationSourceRoom", fields: [fromRoomId], references: [id], onDelete: SetNull)
+  destinationRoom Room? @relation("MutationDestinationRoom", fields: [toRoomId], references: [id], onDelete: SetNull)
+
+  @@index([mutationId])
+  @@index([assetId])
+  @@index([fromRoomId])
+  @@index([toRoomId])
+  @@map("mutation_items")
+}
+
+// ==========================================
+// 13. VENDORS
+// ==========================================
+
+model Vendor {
+  id            String  @id @default(uuid()) @db.Char(36)
+  name          String  @db.VarChar(150)
+  contactPerson String? @map("contact_person") @db.VarChar(150)
+  phone         String? @db.VarChar(30)
+  email         String? @db.VarChar(150)
+  address       String? @db.Text
+
+  procurements         Procurement[]
+  maintenanceHistories MaintenanceHistory[]
+
+  @@map("vendors")
+}
+
+// ==========================================
+// 14. PROCUREMENTS
+// ==========================================
+
+model Procurement {
+  id              String            @id @default(uuid()) @db.Char(36)
+  requestedBy     String            @map("requested_by") @db.Char(36)
+  approvedBy      String?           @map("approved_by") @db.Char(36)
+  vendorId        String?           @map("vendor_id") @db.Char(36)
+  procurementCode String            @unique @map("procurement_code") @db.VarChar(50)
+  requestDate     DateTime          @map("request_date") @db.Date
+  receivedDate    DateTime?         @map("received_date") @db.Date
+  totalCost       Decimal?          @map("total_cost") @db.Decimal(15, 2)
+  status          ProcurementStatus @default(DRAFT)
+  notes           String?           @db.Text
+  documentUrl     String?           @map("document_url") @db.VarChar(500)
+
+  requester User    @relation("ProcurementRequester", fields: [requestedBy], references: [id], onDelete: Restrict)
+  approver  User?   @relation("ProcurementApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
+  vendor    Vendor? @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+
+  items ProcurementItem[]
+
+  @@index([requestedBy])
+  @@index([approvedBy])
+  @@index([vendorId])
+  @@index([status])
+  @@map("procurements")
+}
+
+// ==========================================
+// 15. PROCUREMENT ITEMS
+// ==========================================
+
+model ProcurementItem {
+  id               String  @id @default(uuid()) @db.Char(36)
+  procurementId    String  @map("procurement_id") @db.Char(36)
+  categoryId       String? @map("category_id") @db.Char(36)
+  itemName         String  @map("item_name") @db.VarChar(150)
+  quantity         Int
+  receivedQuantity Int     @default(0) @map("received_quantity")
+  unitPrice        Decimal @map("unit_price") @db.Decimal(15, 2)
+  specifications   String? @db.Text
+
+  procurement Procurement @relation(fields: [procurementId], references: [id], onDelete: Restrict)
+  category    Category?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([procurementId])
+  @@index([categoryId])
+  @@map("procurement_items")
+}
+
+// ==========================================
+// 16. DISPOSALS
+// ==========================================
+
+model Disposal {
+  id           String         @id @default(uuid()) @db.Char(36)
+  requestedBy  String         @map("requested_by") @db.Char(36)
+  approvedBy   String?        @map("approved_by") @db.Char(36)
+  disposalCode String         @unique @map("disposal_code") @db.VarChar(50)
+  requestDate  DateTime       @map("request_date") @db.Date
+  approvalDate DateTime?      @map("approval_date") @db.Date
+  status       DisposalStatus @default(PENDING)
+  reason       String         @db.Text
+  documentUrl  String?        @map("document_url") @db.VarChar(500)
+
+  requester User  @relation("DisposalRequester", fields: [requestedBy], references: [id], onDelete: Restrict)
+  approver  User? @relation("DisposalApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
+
+  items DisposalItem[]
+
+  @@index([requestedBy])
+  @@index([approvedBy])
+  @@index([status])
+  @@map("disposals")
+}
+
+// ==========================================
+// 17. DISPOSAL ITEMS
+// ==========================================
+
+model DisposalItem {
+  id             String  @id @default(uuid()) @db.Char(36)
+  disposalId     String  @map("disposal_id") @db.Char(36)
+  assetId        String  @map("asset_id") @db.Char(36)
+  conditionNotes String? @map("condition_notes") @db.Text
+
+  disposal Disposal @relation(fields: [disposalId], references: [id], onDelete: Restrict)
+  asset    Asset    @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@index([disposalId])
+  @@index([assetId])
+  @@map("disposal_items")
+}
+
+// ==========================================
+// 18. NOTIFICATIONS
+// ==========================================
+
+model Notification {
+  id        String   @id @default(uuid()) @db.Char(36)
+  userId    String   @map("user_id") @db.Char(36)
+  title     String   @db.VarChar(150)
+  message   String   @db.Text
+  type      String   @db.VarChar(50)
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@map("notifications")
+}
+
+// ==========================================
+// 19. AUDIT LOGS
+// ==========================================
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Char(36)
+  userId     String?  @map("user_id") @db.Char(36)
+  action     String   @db.VarChar(100)
+  entityType String   @map("entity_type") @db.VarChar(100)
+  entityId   String   @map("entity_id") @db.Char(36)
+  oldValues  Json?    @map("old_values")
+  newValues  Json?    @map("new_values")
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ==========================================
+// 20. SCHOOL SETTINGS
+// ==========================================
+
+model SchoolSetting {
+  id         String   @id @default(uuid()) @db.Char(36)
+  schoolName String   @map("school_name") @db.VarChar(200)
+  npsn       String?  @db.VarChar(20)
+  address    String?  @db.Text
+  phone      String?  @db.VarChar(30)
+  email      String?  @db.VarChar(150)
+  logoUrl    String?  @map("logo_url") @db.VarChar(500)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("school_settings")
+}
