@@ -167,3 +167,55 @@ export async function updateCategory(formData: FormData) {
   redirect("/dashboard/categories?success=updated");
 }
 
+export async function deleteCategory(formData: FormData) {
+  const user = await requireAdmin();
+
+  const id = String(formData.get("id") ?? "").trim();
+
+  if (!id) {
+    redirect("/dashboard/categories?error=invalid");
+  }
+
+  const category = await prisma.category.findUnique({
+    where: { id },
+    include: {
+      _count: {
+        select: {
+          assets: true,
+          procurementItems: true,
+        },
+      },
+    },
+  });
+
+  if (!category) {
+    redirect("/dashboard/categories?error=notfound");
+  }
+
+  // Cegah penghapusan jika kategori masih digunakan.
+  if (
+    category._count.assets > 0 ||
+    category._count.procurementItems > 0
+  ) {
+    redirect("/dashboard/categories?error=inuse");
+  }
+
+  await prisma.category.delete({
+    where: { id },
+  });
+
+  await createAuditLog({
+    userId: user.id,
+    action: "DELETE",
+    entityType: "CATEGORY",
+    entityId: category.id,
+    oldValues: {
+      name: category.name,
+      code: category.code,
+      description: category.description,
+    },
+  });
+
+  redirect("/dashboard/categories?success=deleted");
+}
+

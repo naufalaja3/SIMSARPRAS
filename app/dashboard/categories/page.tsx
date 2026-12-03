@@ -1,12 +1,21 @@
+
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Pencil, Plus, Tags } from "lucide-react";
 
+import DeleteCategoryButton from "./delete-category-button";
 import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
 
-async function CategoriesContent() {
+async function CategoriesContent({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    success?: string;
+    error?: string;
+  }>;
+}) {
   const session = await auth();
 
   if (!session?.user?.id) {
@@ -33,6 +42,29 @@ async function CategoriesContent() {
     redirect("/dashboard");
   }
 
+  const params = await searchParams;
+
+  const successMessages: Record<string, string> = {
+    created: "Kategori berhasil ditambahkan.",
+    updated: "Kategori berhasil diperbarui.",
+    deleted: "Kategori berhasil dihapus.",
+  };
+
+  const errorMessages: Record<string, string> = {
+    invalid: "Permintaan penghapusan kategori tidak valid.",
+    notfound: "Kategori tidak ditemukan.",
+    inuse:
+      "Kategori tidak dapat dihapus karena masih digunakan oleh data inventaris atau pengadaan.",
+  };
+
+  const successMessage = params.success
+    ? successMessages[params.success]
+    : undefined;
+
+  const errorMessage = params.error
+    ? errorMessages[params.error]
+    : undefined;
+
   const categories = await prisma.category.findMany({
     orderBy: {
       name: "asc",
@@ -49,6 +81,18 @@ async function CategoriesContent() {
 
   return (
     <div className="space-y-6">
+      {successMessage && (
+        <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700">
+          {successMessage}
+        </div>
+      )}
+
+      {errorMessage && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {errorMessage}
+        </div>
+      )}
+
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">
@@ -147,15 +191,23 @@ async function CategoriesContent() {
                     <td className="px-5 py-4 text-gray-700">
                       {category._count.procurementItems}
                     </td>
+
                     <td className="px-5 py-4">
-                    <Link
-                      href={`/dashboard/categories/${category.id}/edit`}
-                      className="inline-flex items-center gap-2 rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
-                    >
-                      <Pencil size={14} />
-                      Edit
-                    </Link>
-                  </td>
+                      <div className="flex items-center gap-2">
+                        <Link
+                          href={`/dashboard/categories/${category.id}/edit`}
+                          className="inline-flex items-center gap-2 rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
+                        >
+                          <Pencil size={14} />
+                          Edit
+                        </Link>
+
+                        <DeleteCategoryButton
+                          categoryId={category.id}
+                          categoryName={category.name}
+                        />
+                      </div>
+                    </td>
                   </tr>
                 ))
               )}
@@ -167,7 +219,14 @@ async function CategoriesContent() {
   );
 }
 
-export default function CategoriesPage() {
+export default function CategoriesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    success?: string;
+    error?: string;
+  }>;
+}) {
   return (
     <Suspense
       fallback={
@@ -176,7 +235,7 @@ export default function CategoriesPage() {
         </div>
       }
     >
-      <CategoriesContent />
+      <CategoriesContent searchParams={searchParams} />
     </Suspense>
   );
 }
