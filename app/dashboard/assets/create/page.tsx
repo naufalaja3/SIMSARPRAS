@@ -3,10 +3,10 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Save } from "lucide-react";
-
+import { connection } from "next/server";
 import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
-
+import AssetPhotoInput from "./asset-photo-input";
 async function CreateAssetContent({
   searchParams,
 }: {
@@ -14,6 +14,9 @@ async function CreateAssetContent({
     error?: string;
   }>;
 }) {
+  await connection();
+
+  // kode berikutnya tetap seperti semula
   const session = await auth();
 
   if (!session?.user?.id) {
@@ -48,6 +51,7 @@ async function CreateAssetContent({
     invalid: "Mohon periksa kembali data yang dimasukkan.",
     duplicate: "Kode barang sudah digunakan.",
     category: "Kategori yang dipilih tidak valid.",
+    photo: "Foto tidak valid. Gunakan JPG, PNG, atau WEBP dengan ukuran maksimal 2 MB.",
   };
 
   const errorMessage = params.error
@@ -115,7 +119,10 @@ async function CreateAssetContent({
           </Link>
         </div>
       ) : (
-        <form action={createAsset} className="space-y-6">
+        <form
+            action={createAsset}
+            className="space-y-6"
+          >
           <div className="rounded-xl border border-gray-200 bg-white p-6">
             <h2 className="mb-5 font-semibold text-gray-900">
               Informasi Barang
@@ -218,7 +225,13 @@ async function CreateAssetContent({
               </div>
             </div>
           </div>
+          <div className="rounded-xl border border-gray-200 bg-white p-6">
+          <h2 className="mb-5 font-semibold text-gray-900">
+            Foto Barang
+          </h2>
 
+          <AssetPhotoInput />
+        </div>
           <div className="rounded-xl border border-gray-200 bg-white p-6">
             <h2 className="mb-5 font-semibold text-gray-900">
               Informasi Perolehan

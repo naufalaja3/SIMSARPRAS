@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Pencil, Plus, Tags } from "lucide-react";
-
+import { connection } from "next/server";
 import DeleteCategoryButton from "./delete-category-button";
 import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
@@ -16,6 +16,9 @@ async function CategoriesContent({
     error?: string;
   }>;
 }) {
+  await connection();
+
+  // kode berikutnya tetap seperti semula
   const session = await auth();
 
   if (!session?.user?.id) {

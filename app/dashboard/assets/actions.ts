@@ -5,6 +5,9 @@ import { redirect } from "next/navigation";
 import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
 import { createAuditLog } from "@/src/lib/audit-log";
+import { mkdir, writeFile, unlink } from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
 
 async function requireAssetAccess() {
   const session = await auth();
@@ -40,29 +43,15 @@ async function requireAssetAccess() {
 export async function createAsset(formData: FormData) {
   const user = await requireAssetAccess();
 
-  const assetCode = String(
-    formData.get("assetCode") ?? ""
-  ).trim().toUpperCase();
+  const assetCode = String(formData.get("assetCode") ?? "")
+    .trim()
+    .toUpperCase();
 
-  const name = String(
-    formData.get("name") ?? ""
-  ).trim();
-
-  const categoryId = String(
-    formData.get("categoryId") ?? ""
-  ).trim();
-
-  const brand = String(
-    formData.get("brand") ?? ""
-  ).trim();
-
-  const model = String(
-    formData.get("model") ?? ""
-  ).trim();
-
-  const serialNumber = String(
-    formData.get("serialNumber") ?? ""
-  ).trim();
+  const name = String(formData.get("name") ?? "").trim();
+  const categoryId = String(formData.get("categoryId") ?? "").trim();
+  const brand = String(formData.get("brand") ?? "").trim();
+  const model = String(formData.get("model") ?? "").trim();
+  const serialNumber = String(formData.get("serialNumber") ?? "").trim();
 
   const acquisitionDateValue = String(
     formData.get("acquisitionDate") ?? ""
@@ -76,19 +65,13 @@ export async function createAsset(formData: FormData) {
     formData.get("acquisitionCost") ?? ""
   ).trim();
 
-  const condition = String(
-    formData.get("condition") ?? "GOOD"
-  );
-
-  const status = String(
-    formData.get("status") ?? "AVAILABLE"
-  );
+  const condition = String(formData.get("condition") ?? "GOOD");
+  const status = String(formData.get("status") ?? "AVAILABLE");
 
   const description = String(
     formData.get("description") ?? ""
   ).trim();
 
-  // Validasi data wajib dan panjang karakter
   if (
     !assetCode ||
     !name ||
@@ -103,14 +86,12 @@ export async function createAsset(formData: FormData) {
     redirect("/dashboard/assets/create?error=invalid");
   }
 
-  // Validasi kondisi barang
   const validConditions = [
     "GOOD",
     "MINOR_DAMAGE",
     "MAJOR_DAMAGE",
   ];
 
-  // Validasi status barang
   const validStatuses = [
     "AVAILABLE",
     "MAINTENANCE",
@@ -123,35 +104,24 @@ export async function createAsset(formData: FormData) {
     redirect("/dashboard/assets/create?error=invalid");
   }
 
-  // Periksa kode barang duplikat
   const existingAsset = await prisma.asset.findUnique({
-    where: {
-      assetCode,
-    },
-    select: {
-      id: true,
-    },
+    where: { assetCode },
+    select: { id: true },
   });
 
   if (existingAsset) {
     redirect("/dashboard/assets/create?error=duplicate");
   }
 
-  // Pastikan kategori tersedia
   const category = await prisma.category.findUnique({
-    where: {
-      id: categoryId,
-    },
-    select: {
-      id: true,
-    },
+    where: { id: categoryId },
+    select: { id: true },
   });
 
   if (!category) {
     redirect("/dashboard/assets/create?error=category");
   }
 
-  // Validasi tanggal perolehan
   let acquisitionDate: Date | undefined;
 
   if (acquisitionDateValue) {
@@ -173,7 +143,6 @@ export async function createAsset(formData: FormData) {
     acquisitionDate = parsedDate;
   }
 
-  // Validasi harga perolehan
   let acquisitionCost: string | undefined;
 
   if (acquisitionCostValue) {
@@ -190,32 +159,115 @@ export async function createAsset(formData: FormData) {
     acquisitionCost = acquisitionCostValue;
   }
 
-  // Simpan data inventaris
-  const asset = await prisma.asset.create({
-    data: {
-      assetCode,
-      name,
-      categoryId,
-      createdBy: user.id,
-      brand: brand || null,
-      model: model || null,
-      serialNumber: serialNumber || null,
-      acquisitionDate: acquisitionDate ?? null,
-      acquisitionSource: acquisitionSource || null,
-      acquisitionCost: acquisitionCost ?? null,
+  // Validasi dan baca file foto
+  const photo = formData.get("photo");
 
-      condition: condition as
-        | "GOOD"
-        | "MINOR_DAMAGE"
-        | "MAJOR_DAMAGE",
+  let photoUrl: string | null = null;
+  let photoPath: string | null = null;
 
-      status: status as
-        | "AVAILABLE"
-        | "MAINTENANCE",
+  if (photo instanceof File && photo.size > 0) {
+    const maxSize = 2 * 1024 * 1024;
 
-      description: description || null,
-    },
-  });
+    if (photo.size > maxSize) {
+      redirect("/dashboard/assets/create?error=photo");
+    }
+
+    const allowedTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+    ];
+
+    if (!allowedTypes.includes(photo.type)) {
+      redirect("/dashboard/assets/create?error=photo");
+    }
+
+    const buffer = Buffer.from(await photo.arrayBuffer());
+
+    // Validasi signature file, bukan hanya ekstensi/MIME
+    const isJpeg =
+      buffer.length >= 3 &&
+      buffer[0] === 0xff &&
+      buffer[1] === 0xd8 &&
+      buffer[2] === 0xff;
+
+    const isPng =
+      buffer.length >= 8 &&
+      buffer.subarray(0, 8).equals(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+      );
+
+    const isWebp =
+      buffer.length >= 12 &&
+      buffer.toString("ascii", 0, 4) === "RIFF" &&
+      buffer.toString("ascii", 8, 12) === "WEBP";
+
+    let extension: string;
+
+    if (photo.type === "image/jpeg" && isJpeg) {
+      extension = ".jpg";
+    } else if (photo.type === "image/png" && isPng) {
+      extension = ".png";
+    } else if (photo.type === "image/webp" && isWebp) {
+      extension = ".webp";
+    } else {
+      redirect("/dashboard/assets/create?error=photo");
+    }
+
+    const fileName = `${randomUUID()}${extension}`;
+
+    const uploadDirectory = path.join(
+      process.cwd(),
+      "public",
+      "uploads",
+      "assets"
+    );
+
+    await mkdir(uploadDirectory, { recursive: true });
+
+    photoPath = path.join(uploadDirectory, fileName);
+    photoUrl = `/uploads/assets/${fileName}`;
+
+    await writeFile(photoPath, buffer, { flag: "wx" });
+  }
+
+  // Simpan data barang
+  let asset;
+
+  try {
+    asset = await prisma.asset.create({
+      data: {
+        assetCode,
+        name,
+        categoryId,
+        createdBy: user.id,
+        brand: brand || null,
+        model: model || null,
+        serialNumber: serialNumber || null,
+        acquisitionDate: acquisitionDate ?? null,
+        acquisitionSource: acquisitionSource || null,
+        acquisitionCost: acquisitionCost ?? null,
+
+        condition: condition as
+          | "GOOD"
+          | "MINOR_DAMAGE"
+          | "MAJOR_DAMAGE",
+
+        status: status as
+          | "AVAILABLE"
+          | "MAINTENANCE",
+
+        photoUrl,
+        description: description || null,
+      },
+    });
+  } catch (error) {
+    if (photoPath) {
+      await unlink(photoPath).catch(() => {});
+    }
+
+    throw error;
+  }
 
   // Catat aktivitas ke Audit Log
   await createAuditLog({
@@ -237,6 +289,7 @@ export async function createAsset(formData: FormData) {
         asset.acquisitionCost?.toString() ?? null,
       condition: asset.condition,
       status: asset.status,
+      photoUrl: asset.photoUrl,
       description: asset.description,
     },
   });

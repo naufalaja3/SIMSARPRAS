@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
-
+import { connection } from "next/server";
 type AuditLogsPageProps = {
   searchParams: Promise<{
     q?: string;
@@ -17,6 +17,8 @@ async function AuditLogsContent({
   // ==========================================
   // 1. AUTENTIKASI DAN OTORISASI ADMIN
   // ==========================================
+
+  await connection();
 
   const session = await auth();
 

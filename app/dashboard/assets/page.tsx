@@ -1,4 +1,4 @@
-
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -8,6 +8,8 @@ import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
 
 async function AssetsContent() {
+  await connection();
+
   const session = await auth();
 
   if (!session?.user?.id) {

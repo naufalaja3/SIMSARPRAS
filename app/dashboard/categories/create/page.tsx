@@ -1,4 +1,4 @@
-
+import { connection } from "next/server";
 import Link from "next/link";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
@@ -17,6 +17,8 @@ type CreateCategoryPageProps = {
 async function CreateCategoryContent({
   searchParams,
 }: CreateCategoryPageProps) {
+  await connection();
+
   const session = await auth();
 
   if (!session?.user?.id) {
