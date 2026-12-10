@@ -1,12 +1,17 @@
+
 import { createAsset } from "../actions";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Save } from "lucide-react";
 import { connection } from "next/server";
+
 import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
+
 import AssetPhotoInput from "./asset-photo-input";
+import AssetLocationInput from "./asset-location-input";
+
 async function CreateAssetContent({
   searchParams,
 }: {
@@ -16,7 +21,6 @@ async function CreateAssetContent({
 }) {
   await connection();
 
-  // kode berikutnya tetap seperti semula
   const session = await auth();
 
   if (!session?.user?.id) {
@@ -51,13 +55,17 @@ async function CreateAssetContent({
     invalid: "Mohon periksa kembali data yang dimasukkan.",
     duplicate: "Kode barang sudah digunakan.",
     category: "Kategori yang dipilih tidak valid.",
-    photo: "Foto tidak valid. Gunakan JPG, PNG, atau WEBP dengan ukuran maksimal 2 MB.",
+    photo:
+      "Foto tidak valid. Gunakan JPG, PNG, atau WEBP dengan ukuran maksimal 2 MB.",
+    location:
+      "Gedung atau ruangan yang dipilih tidak valid. Silakan periksa kembali lokasi penyimpanan.",
   };
 
   const errorMessage = params.error
     ? errorMessages[params.error]
     : undefined;
 
+  // Mengambil kategori
   const categories = await prisma.category.findMany({
     orderBy: {
       name: "asc",
@@ -69,6 +77,34 @@ async function CreateAssetContent({
     },
   });
 
+  // Mengambil data gedung
+  const buildings = await prisma.building.findMany({
+    orderBy: {
+      name: "asc",
+    },
+    select: {
+      id: true,
+      name: true,
+      code: true,
+    },
+  });
+
+  // Mengambil ruangan yang masih aktif
+  const rooms = await prisma.room.findMany({
+    where: {
+      status: "ACTIVE",
+    },
+    orderBy: {
+      name: "asc",
+    },
+    select: {
+      id: true,
+      name: true,
+      code: true,
+      buildingId: true,
+    },
+  });
+
   const inputClass =
     "w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-black placeholder:text-gray-400 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
 
@@ -77,6 +113,7 @@ async function CreateAssetContent({
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div>
         <Link
           href="/dashboard/assets"
@@ -95,12 +132,14 @@ async function CreateAssetContent({
         </p>
       </div>
 
+      {/* Pesan error */}
       {errorMessage && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {errorMessage}
         </div>
       )}
 
+      {/* Form tambah barang */}
       {categories.length === 0 ? (
         <div className="rounded-xl border border-yellow-200 bg-yellow-50 p-5">
           <p className="font-semibold text-yellow-900">
@@ -120,9 +159,10 @@ async function CreateAssetContent({
         </div>
       ) : (
         <form
-            action={createAsset}
-            className="space-y-6"
-          >
+          action={createAsset}
+          className="space-y-6"
+        >
+          {/* INFORMASI BARANG */}
           <div className="rounded-xl border border-gray-200 bg-white p-6">
             <h2 className="mb-5 font-semibold text-gray-900">
               Informasi Barang
@@ -130,9 +170,13 @@ async function CreateAssetContent({
 
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               <div>
-                <label htmlFor="assetCode" className={labelClass}>
+                <label
+                  htmlFor="assetCode"
+                  className={labelClass}
+                >
                   Kode Barang <span className="text-red-600">*</span>
                 </label>
+
                 <input
                   id="assetCode"
                   name="assetCode"
@@ -145,9 +189,13 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label htmlFor="name" className={labelClass}>
+                <label
+                  htmlFor="name"
+                  className={labelClass}
+                >
                   Nama Barang <span className="text-red-600">*</span>
                 </label>
+
                 <input
                   id="name"
                   name="name"
@@ -160,9 +208,13 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label htmlFor="categoryId" className={labelClass}>
+                <label
+                  htmlFor="categoryId"
+                  className={labelClass}
+                >
                   Kategori <span className="text-red-600">*</span>
                 </label>
+
                 <select
                   id="categoryId"
                   name="categoryId"
@@ -175,7 +227,10 @@ async function CreateAssetContent({
                   </option>
 
                   {categories.map((category) => (
-                    <option key={category.id} value={category.id}>
+                    <option
+                      key={category.id}
+                      value={category.id}
+                    >
                       {category.code} - {category.name}
                     </option>
                   ))}
@@ -183,9 +238,13 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label htmlFor="brand" className={labelClass}>
+                <label
+                  htmlFor="brand"
+                  className={labelClass}
+                >
                   Merek
                 </label>
+
                 <input
                   id="brand"
                   name="brand"
@@ -197,9 +256,13 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label htmlFor="model" className={labelClass}>
+                <label
+                  htmlFor="model"
+                  className={labelClass}
+                >
                   Model / Tipe
                 </label>
+
                 <input
                   id="model"
                   name="model"
@@ -211,9 +274,13 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label htmlFor="serialNumber" className={labelClass}>
+                <label
+                  htmlFor="serialNumber"
+                  className={labelClass}
+                >
                   Nomor Seri
                 </label>
+
                 <input
                   id="serialNumber"
                   name="serialNumber"
@@ -225,13 +292,50 @@ async function CreateAssetContent({
               </div>
             </div>
           </div>
-          <div className="rounded-xl border border-gray-200 bg-white p-6">
-          <h2 className="mb-5 font-semibold text-gray-900">
-            Foto Barang
-          </h2>
 
-          <AssetPhotoInput />
-        </div>
+          {/* LOKASI PENYIMPANAN */}
+          <div className="rounded-xl border border-gray-200 bg-white p-6">
+            <h2 className="mb-2 font-semibold text-gray-900">
+              Lokasi Penyimpanan
+            </h2>
+
+            <p className="mb-5 text-sm text-gray-600">
+              Tentukan gedung dan ruangan tempat barang disimpan.
+              Lokasi dapat dikosongkan jika barang belum memiliki
+              ruangan tetap.
+            </p>
+
+            {buildings.length === 0 ? (
+              <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-4">
+                <p className="text-sm font-medium text-yellow-900">
+                  Data gedung belum tersedia.
+                </p>
+
+                <Link
+                  href="/dashboard/buildings"
+                  className="mt-2 inline-flex text-sm font-semibold text-blue-700 hover:underline"
+                >
+                  Kelola Gedung
+                </Link>
+              </div>
+            ) : (
+              <AssetLocationInput
+                buildings={buildings}
+                rooms={rooms}
+              />
+            )}
+          </div>
+
+          {/* FOTO BARANG */}
+          <div className="rounded-xl border border-gray-200 bg-white p-6">
+            <h2 className="mb-5 font-semibold text-gray-900">
+              Foto Barang
+            </h2>
+
+            <AssetPhotoInput />
+          </div>
+
+          {/* INFORMASI PEROLEHAN */}
           <div className="rounded-xl border border-gray-200 bg-white p-6">
             <h2 className="mb-5 font-semibold text-gray-900">
               Informasi Perolehan
@@ -239,9 +343,13 @@ async function CreateAssetContent({
 
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               <div>
-                <label htmlFor="acquisitionDate" className={labelClass}>
+                <label
+                  htmlFor="acquisitionDate"
+                  className={labelClass}
+                >
                   Tanggal Perolehan
                 </label>
+
                 <input
                   id="acquisitionDate"
                   name="acquisitionDate"
@@ -251,9 +359,13 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label htmlFor="acquisitionSource" className={labelClass}>
+                <label
+                  htmlFor="acquisitionSource"
+                  className={labelClass}
+                >
                   Sumber Perolehan
                 </label>
+
                 <input
                   id="acquisitionSource"
                   name="acquisitionSource"
@@ -265,9 +377,13 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label htmlFor="acquisitionCost" className={labelClass}>
+                <label
+                  htmlFor="acquisitionCost"
+                  className={labelClass}
+                >
                   Harga Perolehan (Rp)
                 </label>
+
                 <input
                   id="acquisitionCost"
                   name="acquisitionCost"
@@ -281,6 +397,7 @@ async function CreateAssetContent({
             </div>
           </div>
 
+          {/* KONDISI DAN STATUS */}
           <div className="rounded-xl border border-gray-200 bg-white p-6">
             <h2 className="mb-5 font-semibold text-gray-900">
               Kondisi dan Status Barang
@@ -288,9 +405,13 @@ async function CreateAssetContent({
 
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               <div>
-                <label htmlFor="condition" className={labelClass}>
+                <label
+                  htmlFor="condition"
+                  className={labelClass}
+                >
                   Kondisi Barang
                 </label>
+
                 <select
                   id="condition"
                   name="condition"
@@ -304,9 +425,13 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label htmlFor="status" className={labelClass}>
+                <label
+                  htmlFor="status"
+                  className={labelClass}
+                >
                   Status Barang
                 </label>
+
                 <select
                   id="status"
                   name="status"
@@ -319,9 +444,13 @@ async function CreateAssetContent({
               </div>
 
               <div className="md:col-span-2">
-                <label htmlFor="description" className={labelClass}>
+                <label
+                  htmlFor="description"
+                  className={labelClass}
+                >
                   Deskripsi / Keterangan
                 </label>
+
                 <textarea
                   id="description"
                   name="description"
@@ -333,6 +462,7 @@ async function CreateAssetContent({
             </div>
           </div>
 
+          {/* TOMBOL */}
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
             <Link
               href="/dashboard/assets"
@@ -349,8 +479,6 @@ async function CreateAssetContent({
               Simpan Barang
             </button>
           </div>
-
-          
         </form>
       )}
     </div>

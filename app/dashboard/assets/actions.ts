@@ -72,6 +72,16 @@ export async function createAsset(formData: FormData) {
     formData.get("description") ?? ""
   ).trim();
 
+  // Data lokasi penyimpanan
+  const buildingId = String(
+    formData.get("buildingId") ?? ""
+  ).trim();
+
+  const roomId = String(
+    formData.get("roomId") ?? ""
+  ).trim();
+
+  // Validasi informasi barang
   if (
     !assetCode ||
     !name ||
@@ -86,6 +96,7 @@ export async function createAsset(formData: FormData) {
     redirect("/dashboard/assets/create?error=invalid");
   }
 
+  // Validasi kondisi dan status
   const validConditions = [
     "GOOD",
     "MINOR_DAMAGE",
@@ -104,24 +115,78 @@ export async function createAsset(formData: FormData) {
     redirect("/dashboard/assets/create?error=invalid");
   }
 
+  // Validasi kode barang
   const existingAsset = await prisma.asset.findUnique({
-    where: { assetCode },
-    select: { id: true },
+    where: {
+      assetCode,
+    },
+    select: {
+      id: true,
+    },
   });
 
   if (existingAsset) {
     redirect("/dashboard/assets/create?error=duplicate");
   }
 
+  // Validasi kategori
   const category = await prisma.category.findUnique({
-    where: { id: categoryId },
-    select: { id: true },
+    where: {
+      id: categoryId,
+    },
+    select: {
+      id: true,
+    },
   });
 
   if (!category) {
     redirect("/dashboard/assets/create?error=category");
   }
 
+  // Validasi lokasi penyimpanan
+  let selectedRoom: {
+    id: string;
+    name: string;
+    code: string;
+    buildingId: string;
+    building: {
+      name: string;
+      code: string;
+    };
+  } | null = null;
+
+  // Gedung dan ruangan harus dipilih bersama-sama
+  if (Boolean(buildingId) !== Boolean(roomId)) {
+    redirect("/dashboard/assets/create?error=location");
+  }
+
+  if (buildingId && roomId) {
+    selectedRoom = await prisma.room.findFirst({
+      where: {
+        id: roomId,
+        buildingId: buildingId,
+        status: "ACTIVE",
+      },
+      select: {
+        id: true,
+        name: true,
+        code: true,
+        buildingId: true,
+        building: {
+          select: {
+            name: true,
+            code: true,
+          },
+        },
+      },
+    });
+
+    if (!selectedRoom) {
+      redirect("/dashboard/assets/create?error=location");
+    }
+  }
+
+  // Validasi tanggal perolehan
   let acquisitionDate: Date | undefined;
 
   if (acquisitionDateValue) {
@@ -143,6 +208,7 @@ export async function createAsset(formData: FormData) {
     acquisitionDate = parsedDate;
   }
 
+  // Validasi harga perolehan
   let acquisitionCost: string | undefined;
 
   if (acquisitionCostValue) {
@@ -184,7 +250,7 @@ export async function createAsset(formData: FormData) {
 
     const buffer = Buffer.from(await photo.arrayBuffer());
 
-    // Validasi signature file, bukan hanya ekstensi/MIME
+    // Validasi signature file
     const isJpeg =
       buffer.length >= 3 &&
       buffer[0] === 0xff &&
@@ -194,7 +260,16 @@ export async function createAsset(formData: FormData) {
     const isPng =
       buffer.length >= 8 &&
       buffer.subarray(0, 8).equals(
-        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+        Buffer.from([
+          0x89,
+          0x50,
+          0x4e,
+          0x47,
+          0x0d,
+          0x0a,
+          0x1a,
+          0x0a,
+        ])
       );
 
     const isWebp =
@@ -223,47 +298,96 @@ export async function createAsset(formData: FormData) {
       "assets"
     );
 
-    await mkdir(uploadDirectory, { recursive: true });
+    await mkdir(uploadDirectory, {
+      recursive: true,
+    });
 
     photoPath = path.join(uploadDirectory, fileName);
     photoUrl = `/uploads/assets/${fileName}`;
 
-    await writeFile(photoPath, buffer, { flag: "wx" });
+    await writeFile(photoPath, buffer, {
+      flag: "wx",
+    });
   }
 
-  // Simpan data barang
+  // Simpan aset dan penempatan dalam satu transaksi
   let asset;
 
   try {
-    asset = await prisma.asset.create({
-      data: {
-        assetCode,
-        name,
-        categoryId,
-        createdBy: user.id,
-        brand: brand || null,
-        model: model || null,
-        serialNumber: serialNumber || null,
-        acquisitionDate: acquisitionDate ?? null,
-        acquisitionSource: acquisitionSource || null,
-        acquisitionCost: acquisitionCost ?? null,
+    asset = await prisma.$transaction(async (tx) => {
+      // Periksa kembali ruangan di dalam transaksi
+      if (selectedRoom) {
+        const validRoom = await tx.room.findFirst({
+          where: {
+            id: selectedRoom.id,
+            buildingId: selectedRoom.buildingId,
+            status: "ACTIVE",
+          },
+          select: {
+            id: true,
+          },
+        });
 
-        condition: condition as
-          | "GOOD"
-          | "MINOR_DAMAGE"
-          | "MAJOR_DAMAGE",
+        if (!validRoom) {
+          throw new Error("INVALID_ASSET_LOCATION");
+        }
+      }
 
-        status: status as
-          | "AVAILABLE"
-          | "MAINTENANCE",
+      // Buat data aset
+      const createdAsset = await tx.asset.create({
+        data: {
+          assetCode,
+          name,
+          categoryId,
+          createdBy: user.id,
+          brand: brand || null,
+          model: model || null,
+          serialNumber: serialNumber || null,
+          acquisitionDate: acquisitionDate ?? null,
+          acquisitionSource: acquisitionSource || null,
+          acquisitionCost: acquisitionCost ?? null,
 
-        photoUrl,
-        description: description || null,
-      },
+          condition: condition as
+            | "GOOD"
+            | "MINOR_DAMAGE"
+            | "MAJOR_DAMAGE",
+
+          status: status as
+            | "AVAILABLE"
+            | "MAINTENANCE",
+
+          photoUrl,
+          description: description || null,
+        },
+      });
+
+      // Buat riwayat penempatan awal
+      if (selectedRoom) {
+        await tx.assetPlacement.create({
+          data: {
+            assetId: createdAsset.id,
+            roomId: selectedRoom.id,
+            assignedBy: user.id,
+            startDate: new Date(),
+            endDate: null,
+            notes: "Penempatan awal saat penambahan aset.",
+          },
+        });
+      }
+
+      return createdAsset;
     });
   } catch (error) {
+    // Hapus foto jika penyimpanan database gagal
     if (photoPath) {
       await unlink(photoPath).catch(() => {});
+    }
+
+    if (
+      error instanceof Error &&
+      error.message === "INVALID_ASSET_LOCATION"
+    ) {
+      redirect("/dashboard/assets/create?error=location");
     }
 
     throw error;
@@ -291,6 +415,12 @@ export async function createAsset(formData: FormData) {
       status: asset.status,
       photoUrl: asset.photoUrl,
       description: asset.description,
+
+      // Informasi lokasi penyimpanan
+      buildingId: selectedRoom?.buildingId ?? null,
+      buildingName: selectedRoom?.building.name ?? null,
+      roomId: selectedRoom?.id ?? null,
+      roomName: selectedRoom?.name ?? null,
     },
   });
 

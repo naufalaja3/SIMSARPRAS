@@ -1,0 +1,639 @@
+
+"use server";
+
+import { redirect } from "next/navigation";
+import { auth } from "@/src/auth";
+import { prisma } from "@/src/lib/prisma";
+import { createAuditLog } from "@/src/lib/audit-log";
+
+import {
+  mkdir,
+  writeFile,
+  unlink,
+} from "node:fs/promises";
+
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+
+async function requireAssetAccess() {
+  const session = await auth();
+
+  if (!session?.user?.id) {
+    redirect("/login");
+  }
+
+  const user = await prisma.user.findUnique({
+    where: {
+      id: session.user.id,
+    },
+    select: {
+      id: true,
+      role: true,
+      isActive: true,
+      deletedAt: true,
+    },
+  });
+
+  const allowedRoles = ["ADMIN", "SARPRAS"];
+
+  if (
+    !user ||
+    !allowedRoles.includes(user.role) ||
+    !user.isActive ||
+    user.deletedAt !== null
+  ) {
+    redirect("/dashboard");
+  }
+
+  return user;
+}
+
+function isValidImage(buffer: Buffer, mimeType: string) {
+  if (mimeType === "image/jpeg") {
+    return (
+      buffer.length >= 3 &&
+      buffer[0] === 0xff &&
+      buffer[1] === 0xd8 &&
+      buffer[2] === 0xff
+    );
+  }
+
+  if (mimeType === "image/png") {
+    return (
+      buffer.length >= 8 &&
+      buffer.subarray(0, 8).equals(
+        Buffer.from([
+          0x89,
+          0x50,
+          0x4e,
+          0x47,
+          0x0d,
+          0x0a,
+          0x1a,
+          0x0a,
+        ])
+      )
+    );
+  }
+
+  if (mimeType === "image/webp") {
+    return (
+      buffer.length >= 12 &&
+      buffer.toString("ascii", 0, 4) === "RIFF" &&
+      buffer.toString("ascii", 8, 12) === "WEBP"
+    );
+  }
+
+  return false;
+}
+
+async function saveAssetPhoto(photo: File) {
+  const allowedTypes = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+  ];
+
+  if (
+    !allowedTypes.includes(photo.type) ||
+    photo.size > 2 * 1024 * 1024
+  ) {
+    return null;
+  }
+
+  const buffer = Buffer.from(await photo.arrayBuffer());
+
+  if (!isValidImage(buffer, photo.type)) {
+    return null;
+  }
+
+  const extensionMap: Record<string, string> = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+  };
+
+  const fileName = randomUUID() + extensionMap[photo.type];
+
+  const uploadDirectory = path.join(
+    process.cwd(),
+    "public",
+    "uploads",
+    "assets"
+  );
+
+  const photoPath = path.join(uploadDirectory, fileName);
+
+  await mkdir(uploadDirectory, {
+    recursive: true,
+  });
+
+  await writeFile(photoPath, buffer, {
+    flag: "wx",
+  });
+
+  return {
+    fileName,
+    photoUrl: `/uploads/assets/${fileName}`,
+    photoPath,
+  };
+}
+
+async function deleteOldAssetPhoto(photoUrl: string | null) {
+  if (!photoUrl) return;
+
+  const prefix = "/uploads/assets/";
+
+  if (!photoUrl.startsWith(prefix)) return;
+
+  const fileName = path.basename(photoUrl);
+
+  if (!fileName || fileName !== photoUrl.slice(prefix.length)) {
+    return;
+  }
+
+  const photoPath = path.join(
+    process.cwd(),
+    "public",
+    "uploads",
+    "assets",
+    fileName
+  );
+
+  try {
+    await unlink(photoPath);
+  } catch (error) {
+    console.error("Gagal menghapus foto lama:", error);
+  }
+}
+
+export async function updateAsset(formData: FormData) {
+  const user = await requireAssetAccess();
+
+  const id = String(formData.get("id") ?? "").trim();
+
+  if (!id) {
+    redirect("/dashboard/assets?error=invalid");
+  }
+
+  const existingAsset = await prisma.asset.findUnique({
+    where: { id },
+  });
+
+  if (!existingAsset) {
+    redirect("/dashboard/assets?error=notfound");
+  }
+
+  const assetCode = String(
+    formData.get("assetCode") ?? ""
+  ).trim();
+
+  const name = String(
+    formData.get("name") ?? ""
+  ).trim();
+
+  const categoryId = String(
+    formData.get("categoryId") ?? ""
+  ).trim();
+
+  const brand = String(
+    formData.get("brand") ?? ""
+  ).trim();
+
+  const model = String(
+    formData.get("model") ?? ""
+  ).trim();
+
+  const serialNumber = String(
+    formData.get("serialNumber") ?? ""
+  ).trim();
+
+  const acquisitionDateValue = String(
+    formData.get("acquisitionDate") ?? ""
+  ).trim();
+
+  const acquisitionSource = String(
+    formData.get("acquisitionSource") ?? ""
+  ).trim();
+
+  const acquisitionCostValue = String(
+    formData.get("acquisitionCost") ?? ""
+  ).trim();
+
+  const condition = String(
+    formData.get("condition") ?? ""
+  );
+
+  const status = String(
+    formData.get("status") ?? ""
+  );
+
+  const description = String(
+    formData.get("description") ?? ""
+  ).trim();
+
+  const buildingId = String(
+    formData.get("buildingId") ?? ""
+  ).trim();
+
+  const roomId = String(
+    formData.get("roomId") ?? ""
+  ).trim();
+
+  const photo = formData.get("photo");
+
+  // Validasi data wajib
+  if (
+    !assetCode ||
+    !name ||
+    !categoryId ||
+    assetCode.length > 50 ||
+    name.length > 150 ||
+    brand.length > 100 ||
+    model.length > 100 ||
+    serialNumber.length > 100 ||
+    acquisitionSource.length > 150
+  ) {
+    redirect(`/dashboard/assets/${id}/edit?error=invalid`);
+  }
+
+  // Validasi kondisi
+  const allowedConditions = [
+    "GOOD",
+    "MINOR_DAMAGE",
+    "MAJOR_DAMAGE",
+  ];
+
+  if (!allowedConditions.includes(condition)) {
+    redirect(`/dashboard/assets/${id}/edit?error=invalid`);
+  }
+
+  // Validasi status
+  const allowedStatuses = [
+    "AVAILABLE",
+    "MAINTENANCE",
+  ];
+
+  if (
+    existingAsset.status === "BORROWED" ||
+    existingAsset.status === "DISPOSED"
+  ) {
+    if (status !== existingAsset.status) {
+      redirect(`/dashboard/assets/${id}/edit?error=invalid`);
+    }
+  } else if (!allowedStatuses.includes(status)) {
+    redirect(`/dashboard/assets/${id}/edit?error=invalid`);
+  }
+
+  // Validasi kategori
+  const category = await prisma.category.findUnique({
+    where: {
+      id: categoryId,
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  if (!category) {
+    redirect(`/dashboard/assets/${id}/edit?error=category`);
+  }
+
+  // Validasi kode barang duplikat
+  const duplicateAsset = await prisma.asset.findFirst({
+    where: {
+      assetCode,
+      NOT: {
+        id,
+      },
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  if (duplicateAsset) {
+    redirect(`/dashboard/assets/${id}/edit?error=duplicate`);
+  }
+
+  // Validasi tanggal
+  let acquisitionDate: Date | null = null;
+
+  if (acquisitionDateValue) {
+    acquisitionDate = new Date(
+      `${acquisitionDateValue}T00:00:00.000Z`
+    );
+
+    if (
+      Number.isNaN(acquisitionDate.getTime()) ||
+      acquisitionDate.toISOString().slice(0, 10) !==
+        acquisitionDateValue
+    ) {
+      redirect(`/dashboard/assets/${id}/edit?error=invalid`);
+    }
+  }
+
+  // Validasi harga
+  let acquisitionCost: string | null = null;
+
+  if (acquisitionCostValue) {
+    const cost = Number(acquisitionCostValue);
+
+    if (
+      !Number.isFinite(cost) ||
+      cost < 0 ||
+      !/^\d+(\.\d{1,2})?$/.test(acquisitionCostValue)
+    ) {
+      redirect(`/dashboard/assets/${id}/edit?error=invalid`);
+    }
+
+    acquisitionCost = acquisitionCostValue;
+  }
+
+  // Validasi pasangan gedung dan ruangan
+  if (Boolean(buildingId) !== Boolean(roomId)) {
+    redirect(`/dashboard/assets/${id}/edit?error=location`);
+  }
+
+  // Validasi ruangan yang dipilih
+  if (buildingId && roomId) {
+    const selectedRoom = await prisma.room.findFirst({
+      where: {
+        id: roomId,
+        buildingId,
+        status: "ACTIVE",
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (!selectedRoom) {
+      redirect(`/dashboard/assets/${id}/edit?error=location`);
+    }
+  }
+
+  // Upload foto baru jika dipilih
+  let uploadedPhoto: Awaited<
+    ReturnType<typeof saveAssetPhoto>
+  > = null;
+
+  if (photo instanceof File && photo.size > 0) {
+    uploadedPhoto = await saveAssetPhoto(photo);
+
+    if (!uploadedPhoto) {
+      redirect(`/dashboard/assets/${id}/edit?error=photo`);
+    }
+  }
+
+  // Ambil penempatan aktif lama untuk Audit Log
+  const oldPlacement = await prisma.assetPlacement.findFirst({
+    where: {
+      assetId: id,
+      endDate: null,
+    },
+    include: {
+      room: {
+        include: {
+          building: {
+            select: {
+              name: true,
+              code: true,
+            },
+          },
+        },
+      },
+    },
+    orderBy: {
+      startDate: "desc",
+    },
+  });
+
+  const oldValues = {
+    assetCode: existingAsset.assetCode,
+    name: existingAsset.name,
+    categoryId: existingAsset.categoryId,
+    brand: existingAsset.brand,
+    model: existingAsset.model,
+    serialNumber: existingAsset.serialNumber,
+    acquisitionDate: existingAsset.acquisitionDate,
+    acquisitionSource: existingAsset.acquisitionSource,
+    acquisitionCost:
+      existingAsset.acquisitionCost?.toString() ?? null,
+    condition: existingAsset.condition,
+    status: existingAsset.status,
+    photoUrl: existingAsset.photoUrl,
+    description: existingAsset.description,
+    location: oldPlacement
+      ? {
+          buildingId: oldPlacement.room.buildingId,
+          buildingName: oldPlacement.room.building.name,
+          roomId: oldPlacement.roomId,
+          roomName: oldPlacement.room.name,
+          roomCode: oldPlacement.room.code,
+        }
+      : null,
+  };
+
+  let result;
+
+  try {
+    result = await prisma.$transaction(async (tx) => {
+      // Periksa kembali ruangan di dalam transaksi
+      if (buildingId && roomId) {
+        const validRoom = await tx.room.findFirst({
+          where: {
+            id: roomId,
+            buildingId,
+            status: "ACTIVE",
+          },
+          select: {
+            id: true,
+          },
+        });
+
+        if (!validRoom) {
+          throw new Error("INVALID_ASSET_LOCATION");
+        }
+      }
+
+      // Ambil penempatan aktif terbaru
+      const currentPlacement = await tx.assetPlacement.findFirst({
+        where: {
+          assetId: id,
+          endDate: null,
+        },
+        orderBy: {
+          startDate: "desc",
+        },
+      });
+
+      const newRoomId = roomId || null;
+      const oldRoomId = currentPlacement?.roomId ?? null;
+
+      // Perubahan lokasi hanya diproses jika berbeda
+      if (newRoomId !== oldRoomId) {
+        // Tutup riwayat penempatan sebelumnya
+        if (currentPlacement) {
+          await tx.assetPlacement.update({
+            where: {
+              id: currentPlacement.id,
+            },
+            data: {
+              endDate: new Date(),
+            },
+          });
+        }
+
+        // Buat riwayat penempatan baru jika lokasi dipilih
+        if (newRoomId) {
+          await tx.assetPlacement.create({
+            data: {
+              assetId: id,
+              roomId: newRoomId,
+              assignedBy: user.id,
+              startDate: new Date(),
+              endDate: null,
+              notes: "Perubahan lokasi melalui edit inventaris.",
+            },
+          });
+        }
+      }
+
+      // Perbarui informasi aset
+      const updatedAsset = await tx.asset.update({
+        where: {
+          id,
+        },
+        data: {
+          assetCode,
+          name,
+          categoryId,
+          brand: brand || null,
+          model: model || null,
+          serialNumber: serialNumber || null,
+          acquisitionDate,
+          acquisitionSource: acquisitionSource || null,
+          acquisitionCost,
+          condition: condition as
+            | "GOOD"
+            | "MINOR_DAMAGE"
+            | "MAJOR_DAMAGE",
+          status: status as
+            | "AVAILABLE"
+            | "BORROWED"
+            | "MAINTENANCE"
+            | "DISPOSED",
+          description: description || null,
+          ...(uploadedPhoto
+            ? { photoUrl: uploadedPhoto.photoUrl }
+            : {}),
+        },
+      });
+
+      // Ambil lokasi terbaru
+      const newPlacement = await tx.assetPlacement.findFirst({
+        where: {
+          assetId: id,
+          endDate: null,
+        },
+        include: {
+          room: {
+            include: {
+              building: {
+                select: {
+                  name: true,
+                  code: true,
+                },
+              },
+            },
+          },
+        },
+        orderBy: {
+          startDate: "desc",
+        },
+      });
+
+      return {
+        asset: updatedAsset,
+        placement: newPlacement,
+      };
+    });
+  } catch (error) {
+    // Hapus foto baru jika proses database gagal
+    if (uploadedPhoto) {
+      try {
+        await unlink(uploadedPhoto.photoPath);
+      } catch {
+        // File mungkin sudah tidak tersedia.
+      }
+    }
+
+    if (
+      error instanceof Error &&
+      error.message === "INVALID_ASSET_LOCATION"
+    ) {
+      redirect(`/dashboard/assets/${id}/edit?error=location`);
+    }
+
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "P2002"
+    ) {
+      redirect(`/dashboard/assets/${id}/edit?error=duplicate`);
+    }
+
+    throw error;
+  }
+
+  const updatedAsset = result.asset;
+  const newPlacement = result.placement;
+
+  const newValues = {
+    assetCode: updatedAsset.assetCode,
+    name: updatedAsset.name,
+    categoryId: updatedAsset.categoryId,
+    brand: updatedAsset.brand,
+    model: updatedAsset.model,
+    serialNumber: updatedAsset.serialNumber,
+    acquisitionDate: updatedAsset.acquisitionDate,
+    acquisitionSource: updatedAsset.acquisitionSource,
+    acquisitionCost:
+      updatedAsset.acquisitionCost?.toString() ?? null,
+    condition: updatedAsset.condition,
+    status: updatedAsset.status,
+    photoUrl: updatedAsset.photoUrl,
+    description: updatedAsset.description,
+    location: newPlacement
+      ? {
+          buildingId: newPlacement.room.buildingId,
+          buildingName: newPlacement.room.building.name,
+          roomId: newPlacement.roomId,
+          roomName: newPlacement.room.name,
+          roomCode: newPlacement.room.code,
+        }
+      : null,
+  };
+
+  // Catat perubahan ke Audit Log
+  await createAuditLog({
+    userId: user.id,
+    action: "UPDATE",
+    entityType: "ASSET",
+    entityId: id,
+    oldValues,
+    newValues,
+  });
+
+  // Hapus foto lama setelah database berhasil diperbarui
+  if (
+    uploadedPhoto &&
+    existingAsset.photoUrl !== uploadedPhoto.photoUrl
+  ) {
+    await deleteOldAssetPhoto(existingAsset.photoUrl);
+  }
+
+  redirect(`/dashboard/assets/${id}?success=updated`);
+}

@@ -1,13 +1,43 @@
+
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { Plus, Package, Eye, Pencil } from "lucide-react";
+import Image from "next/image";
+import {
+  Plus,
+  Package,
+  Eye,
+  Pencil,
+  ImageIcon,
+} from "lucide-react";
 
 import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
 
-async function AssetsContent() {
+type AssetsPageProps = {
+  searchParams: Promise<{
+    search?: string;
+    category?: string;
+    condition?: string;
+    status?: string;
+  }>;
+};
+
+const allowedConditions = [
+  "GOOD",
+  "MINOR_DAMAGE",
+  "MAJOR_DAMAGE",
+];
+
+const allowedStatuses = [
+  "AVAILABLE",
+  "BORROWED",
+  "MAINTENANCE",
+  "DISPOSED",
+];
+
+async function AssetsContent({ searchParams }: AssetsPageProps) {
   await connection();
 
   const session = await auth();
@@ -38,50 +68,135 @@ async function AssetsContent() {
     redirect("/dashboard");
   }
 
-  const assets = await prisma.asset.findMany({
-    orderBy: {
-      createdAt: "desc",
-    },
-    include: {
-      category: {
-        select: {
-          name: true,
-          code: true,
-        },
+  // Parameter pencarian dan filter
+  const params = await searchParams;
+
+  const search = params.search?.trim() ?? "";
+  const categoryId = params.category ?? "";
+  const condition = params.condition ?? "";
+  const status = params.status ?? "";
+
+  // Validasi filter kondisi dan status
+  const validCondition = allowedConditions.includes(condition)
+    ? condition
+    : "";
+
+  const validStatus = allowedStatuses.includes(status)
+    ? status
+    : "";
+
+  // Mengambil data inventaris dan statistik
+  const [
+    assets,
+    totalAssets,
+    availableAssets,
+    borrowedAssets,
+    maintenanceAssets,
+    categories,
+  ] = await Promise.all([
+    prisma.asset.findMany({
+      where: {
+        ...(search
+          ? {
+              OR: [
+                { name: { contains: search } },
+                { assetCode: { contains: search } },
+                { brand: { contains: search } },
+                { model: { contains: search } },
+                { serialNumber: { contains: search } },
+              ],
+            }
+          : {}),
+
+        ...(categoryId ? { categoryId } : {}),
+
+        ...(validCondition
+          ? {
+              condition: validCondition as
+                | "GOOD"
+                | "MINOR_DAMAGE"
+                | "MAJOR_DAMAGE",
+            }
+          : {}),
+
+        ...(validStatus
+          ? {
+              status: validStatus as
+                | "AVAILABLE"
+                | "BORROWED"
+                | "MAINTENANCE"
+                | "DISPOSED",
+            }
+          : {}),
       },
-      placements: {
-        where: {
-          endDate: null,
-        },
-        include: {
-          room: {
-            include: {
-              building: true,
-            },
+
+      orderBy: {
+        createdAt: "desc",
+      },
+
+      include: {
+        category: {
+          select: {
+            name: true,
+            code: true,
           },
         },
-        take: 1,
+
+        placements: {
+          where: {
+            endDate: null,
+          },
+          include: {
+            room: {
+              include: {
+                building: true,
+              },
+            },
+          },
+          take: 1,
+        },
       },
-    },
-  });
+    }),
 
-  const totalAssets = assets.length;
-  const availableAssets = assets.filter(
-    (asset) => asset.status === "AVAILABLE"
-  ).length;
-  const borrowedAssets = assets.filter(
-    (asset) => asset.status === "BORROWED"
-  ).length;
-  const maintenanceAssets = assets.filter(
-    (asset) => asset.status === "MAINTENANCE"
-  ).length;
+    prisma.asset.count(),
 
+    prisma.asset.count({
+      where: {
+        status: "AVAILABLE",
+      },
+    }),
+
+    prisma.asset.count({
+      where: {
+        status: "BORROWED",
+      },
+    }),
+
+    prisma.asset.count({
+      where: {
+        status: "MAINTENANCE",
+      },
+    }),
+
+    prisma.category.findMany({
+      orderBy: {
+        name: "asc",
+      },
+      select: {
+        id: true,
+        name: true,
+      },
+    }),
+  ]);
+
+  // Label kondisi
   const conditionLabels: Record<string, string> = {
     GOOD: "Baik",
     MINOR_DAMAGE: "Rusak Ringan",
     MAJOR_DAMAGE: "Rusak Berat",
   };
 
+  // Label status
   const statusLabels: Record<string, string> = {
     AVAILABLE: "Tersedia",
     BORROWED: "Dipinjam",
@@ -89,6 +204,7 @@ async function AssetsContent() {
     DISPOSED: "Dihapus",
   };
 
+  // Warna status
   const statusColors: Record<string, string> = {
     AVAILABLE: "bg-green-50 text-green-700",
     BORROWED: "bg-blue-50 text-blue-700",
@@ -96,13 +212,30 @@ async function AssetsContent() {
     DISPOSED: "bg-red-50 text-red-700",
   };
 
+  // Warna kondisi
+  const conditionColors: Record<string, string> = {
+    GOOD: "bg-green-50 text-green-700",
+    MINOR_DAMAGE: "bg-yellow-50 text-yellow-700",
+    MAJOR_DAMAGE: "bg-red-50 text-red-700",
+  };
+
+  const hasFilters = Boolean(
+    search || categoryId || validCondition || validStatus
+  );
+
+  const selectedCategory = categories.find(
+    (category) => category.id === categoryId
+  );
+
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">
             Data Inventaris Barang
           </h1>
+
           <p className="mt-1 text-sm text-gray-500">
             Kelola seluruh data inventaris barang sekolah.
           </p>
@@ -117,14 +250,19 @@ async function AssetsContent() {
         </Link>
       </div>
 
+      {/* Statistik Keseluruhan */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-gray-200 bg-white p-5">
           <div className="flex items-center gap-4">
             <div className="rounded-xl bg-blue-50 p-3 text-blue-600">
               <Package size={24} />
             </div>
+
             <div>
-              <p className="text-sm text-gray-500">Total Barang</p>
+              <p className="text-sm text-gray-500">
+                Total Barang
+              </p>
+
               <p className="text-2xl font-bold text-gray-900">
                 {totalAssets}
               </p>
@@ -133,49 +271,185 @@ async function AssetsContent() {
         </div>
 
         <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <p className="text-sm text-gray-500">Barang Tersedia</p>
+          <p className="text-sm text-gray-500">
+            Barang Tersedia
+          </p>
+
           <p className="mt-2 text-2xl font-bold text-green-600">
             {availableAssets}
           </p>
         </div>
 
         <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <p className="text-sm text-gray-500">Sedang Dipinjam</p>
+          <p className="text-sm text-gray-500">
+            Sedang Dipinjam
+          </p>
+
           <p className="mt-2 text-2xl font-bold text-blue-600">
             {borrowedAssets}
           </p>
         </div>
 
         <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <p className="text-sm text-gray-500">Pemeliharaan</p>
+          <p className="text-sm text-gray-500">
+            Pemeliharaan
+          </p>
+
           <p className="mt-2 text-2xl font-bold text-yellow-600">
             {maintenanceAssets}
           </p>
         </div>
       </div>
 
+      {/* Daftar Inventaris */}
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
         <div className="border-b border-gray-200 px-5 py-4">
           <h2 className="font-semibold text-gray-900">
             Daftar Inventaris
           </h2>
+
           <p className="mt-1 text-sm text-gray-500">
             Seluruh barang yang terdaftar dalam sistem.
           </p>
+
+          {/* Search dan Filter Horizontal */}
+          <div className="mt-5 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            <form
+              action="/dashboard/assets"
+              method="GET"
+              className="flex flex-col gap-3 lg:flex-row lg:items-center"
+            >
+              {/* Input Pencarian */}
+              <div className="min-w-0 flex-1">
+                <input
+                  type="text"
+                  name="search"
+                  defaultValue={search}
+                  placeholder="Cari nama, kode, merek, model, atau nomor seri..."
+                  className="h-[52px] w-full rounded-xl border border-gray-300 bg-white px-5 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                />
+              </div>
+
+              {/* Filter Kategori */}
+              <div className="w-full lg:w-[160px]">
+                <select
+                  name="category"
+                  defaultValue={categoryId}
+                  aria-label="Filter kategori"
+                  className="h-[52px] w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                >
+                  <option value="">Semua Kategori</option>
+
+                  {categories.map((category) => (
+                    <option
+                      key={category.id}
+                      value={category.id}
+                    >
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Filter Kondisi */}
+              <div className="w-full lg:w-[145px]">
+                <select
+                  name="condition"
+                  defaultValue={validCondition}
+                  aria-label="Filter kondisi"
+                  className="h-[52px] w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                >
+                  <option value="">Semua Kondisi</option>
+                  <option value="GOOD">Baik</option>
+                  <option value="MINOR_DAMAGE">Rusak Ringan</option>
+                  <option value="MAJOR_DAMAGE">Rusak Berat</option>
+                </select>
+              </div>
+
+              {/* Filter Status */}
+              <div className="w-full lg:w-[145px]">
+                <select
+                  name="status"
+                  defaultValue={validStatus}
+                  aria-label="Filter status"
+                  className="h-[52px] w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                >
+                  <option value="">Semua Status</option>
+                  <option value="AVAILABLE">Tersedia</option>
+                  <option value="BORROWED">Dipinjam</option>
+                  <option value="MAINTENANCE">Pemeliharaan</option>
+                  <option value="DISPOSED">Dihapus</option>
+                </select>
+              </div>
+
+              {/* Tombol Cari */}
+              <button
+                type="submit"
+                className="h-[52px] rounded-xl bg-blue-600 px-6 text-sm font-semibold text-white transition hover:bg-blue-700"
+              >
+                Cari
+              </button>
+
+              {/* Tombol Reset */}
+              <Link
+                href="/dashboard/assets"
+                className="flex h-[52px] items-center justify-center rounded-xl border border-gray-300 px-5 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
+              >
+                Reset
+              </Link>
+            </form>
+          </div>
+
+          {/* Informasi Hasil */}
+          {hasFilters && (
+            <div className="mt-4 rounded-lg bg-blue-50 px-4 py-3 text-sm text-blue-800">
+              Menampilkan{" "}
+              <strong>{assets.length}</strong> barang dari{" "}
+              <strong>{totalAssets}</strong> total inventaris.
+
+              {search && (
+                <span>
+                  {" "}Kata kunci: <strong>{search}</strong>.
+                </span>
+              )}
+
+              {selectedCategory && (
+                <span>
+                  {" "}Kategori: <strong>{selectedCategory.name}</strong>.
+                </span>
+              )}
+
+              {validCondition && (
+                <span>
+                  {" "}Kondisi:{" "}
+                  <strong>{conditionLabels[validCondition]}</strong>.
+                </span>
+              )}
+
+              {validStatus && (
+                <span>
+                  {" "}Status:{" "}
+                  <strong>{statusLabels[validStatus]}</strong>.
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
+        {/* Tabel Inventaris */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+          <table className="w-full text-center text-sm">
             <thead className="bg-gray-50 text-xs uppercase text-gray-500">
               <tr>
-                <th className="px-5 py-4">No.</th>
-                <th className="px-5 py-4">Kode Barang</th>
-                <th className="px-5 py-4">Nama Barang</th>
-                <th className="px-5 py-4">Kategori</th>
-                <th className="px-5 py-4">Lokasi</th>
-                <th className="px-5 py-4">Kondisi</th>
-                <th className="px-5 py-4">Status</th>
-                <th className="px-5 py-4">Aksi</th>
+                <th className="px-5 py-4 text-center">No.</th>
+                <th className="px-5 py-4 text-center">Foto</th>
+                <th className="px-5 py-4 text-center">Kode Barang</th>
+                <th className="px-5 py-4 text-center">Nama Barang</th>
+                <th className="px-5 py-4 text-center">Kategori</th>
+                <th className="px-5 py-4 text-center">Lokasi</th>
+                <th className="px-5 py-4 text-center">Kondisi</th>
+                <th className="px-5 py-4 text-center">Status</th>
+                <th className="px-5 py-4 text-center">Aksi</th>
               </tr>
             </thead>
 
@@ -183,10 +457,12 @@ async function AssetsContent() {
               {assets.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={9}
                     className="px-5 py-12 text-center text-gray-500"
                   >
-                    Belum ada data inventaris barang.
+                    {hasFilters
+                      ? "Tidak ada barang yang sesuai dengan pencarian atau filter."
+                      : "Belum ada data inventaris barang."}
                   </td>
                 </tr>
               ) : (
@@ -202,18 +478,41 @@ async function AssetsContent() {
                       key={asset.id}
                       className="transition hover:bg-gray-50"
                     >
-                      <td className="px-5 py-4 text-gray-500">
+                      <td className="px-5 py-4 text-center text-gray-500 ">
                         {index + 1}
                       </td>
 
+                      {/* Thumbnail Foto */}
                       <td className="px-5 py-4">
-                        <span className="rounded-md bg-blue-50 px-2.5 py-1 font-mono text-xs font-semibold text-blue-700">
+
+                        <div className="mx-auto flex h-14 w-14 items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-gray-50">
+                          {asset.photoUrl ? (
+                            <Image
+                              src={asset.photoUrl}
+                              alt={`Foto ${asset.name}`}
+                              width={100}
+                              height={100}
+                              className="h-full w-full object-cover"
+                              unoptimized
+                            />
+                          ) : (
+                            <ImageIcon
+                              size={22}
+                              className="text-gray-400"
+                            />
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="px-5 py-4 text-center">
+                        <span className="rounded-md bg-blue-50 px-2.5 py-1 font-mono text-xs font-semibold text-blue-700 text-center">
                           {asset.assetCode}
                         </span>
                       </td>
 
-                      <td className="px-5 py-4 font-medium text-gray-900">
+                      <td className="px-5 py-4 font-medium text-gray-900 text-center">
                         {asset.name}
+
                         {asset.brand && (
                           <p className="mt-1 text-xs text-gray-500">
                             {asset.brand}
@@ -221,19 +520,25 @@ async function AssetsContent() {
                         )}
                       </td>
 
-                      <td className="px-5 py-4 text-gray-700">
+                      <td className="px-5 py-4 text-gray-700 text-center">
                         {asset.category.name}
                       </td>
 
-                      <td className="px-5 py-4 text-gray-600">
+                      <td className="px-5 py-4 text-gray-600 text-center">
                         {location}
                       </td>
 
-                      <td className="px-5 py-4 text-gray-700">
-                        {conditionLabels[asset.condition]}
+                      <td className="px-5 py-4 text-center">
+                        <span
+                          className={`inline-flex items-center justify-center rounded-full px-3 py-1 text-xs font-semibold ${
+                            conditionColors[asset.condition]
+                          }`}
+                        >
+                          {conditionLabels[asset.condition]}
+                        </span>
                       </td>
 
-                      <td className="px-5 py-4">
+                      <td className="px-5 py-4 text-center">
                         <span
                           className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
                             statusColors[asset.status]
@@ -243,8 +548,8 @@ async function AssetsContent() {
                         </span>
                       </td>
 
-                      <td className="px-5 py-4">
-                        <div className="flex items-center gap-2">
+                      <td className="px-5 py-4 text-center">
+                        <div className="flex items-center justify-center gap-2">
                           <Link
                             href={`/dashboard/assets/${asset.id}`}
                             className="inline-flex items-center gap-2 rounded-lg bg-gray-100 px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-200"
@@ -274,7 +579,7 @@ async function AssetsContent() {
   );
 }
 
-export default function AssetsPage() {
+export default function AssetsPage(props: AssetsPageProps) {
   return (
     <Suspense
       fallback={
@@ -283,7 +588,7 @@ export default function AssetsPage() {
         </div>
       }
     >
-      <AssetsContent />
+      <AssetsContent searchParams={props.searchParams} />
     </Suspense>
   );
 }

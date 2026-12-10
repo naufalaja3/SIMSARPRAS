@@ -1,7 +1,8 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
@@ -23,9 +24,22 @@ import {
   School,
   ChevronRight,
   History,
+  DoorOpen,
+  LucideIcon,
 } from "lucide-react";
 
 type UserRole = "ADMIN" | "SARPRAS" | "TEACHER" | "PRINCIPAL";
+
+type MenuItem = {
+  label: string;
+  href: string;
+  icon: LucideIcon;
+};
+
+type MenuGroup = {
+  title: string;
+  items: MenuItem[];
+};
 
 type DashboardShellProps = {
   children: React.ReactNode;
@@ -36,41 +50,222 @@ type DashboardShellProps = {
   };
 };
 
-const navigation = {
+const navigation: Record<UserRole, MenuGroup[]> = {
   ADMIN: [
-  { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Manajemen Pengguna", href: "/dashboard/users", icon: Users },
-  { label: "Riwayat Aktivitas", href: "/dashboard/audit-logs", icon: History },
-  { label: "Data Inventaris", href: "/dashboard/assets", icon: Package },
-  { label: "Kategori", href: "/dashboard/categories", icon: Tags },
-  { label: "Gedung & Ruangan", href: "/dashboard/rooms", icon: Building2 },
-  { label: "Laporan", href: "/dashboard/reports", icon: FileBarChart },
-  { label: "Pengaturan", href: "/dashboard/settings", icon: Settings },
+    {
+      title: "UTAMA",
+      items: [
+        {
+          label: "Dashboard",
+          href: "/dashboard",
+          icon: LayoutDashboard,
+        },
+      ],
+    },
+    {
+      title: "DATA MASTER",
+      items: [
+        {
+          label: "Inventaris Aset",
+          href: "/dashboard/assets",
+          icon: Package,
+        },
+        {
+          label: "Kategori",
+          href: "/dashboard/categories",
+          icon: Tags,
+        },
+        {
+          label: "Gedung",
+          href: "/dashboard/buildings",
+          icon: Building2,
+        },
+        {
+          label: "Ruangan",
+          href: "/dashboard/rooms",
+          icon: DoorOpen,
+        },
+      ],
+    },
+    {
+      title: "ADMINISTRASI",
+      items: [
+        {
+          label: "Manajemen Pengguna",
+          href: "/dashboard/users",
+          icon: Users,
+        },
+        {
+          label: "Riwayat Aktivitas",
+          href: "/dashboard/audit-logs",
+          icon: History,
+        },
+      ],
+    },
+    {
+      title: "LAINNYA",
+      items: [
+        {
+          label: "Laporan",
+          href: "/dashboard/reports",
+          icon: FileBarChart,
+        },
+        {
+          label: "Pengaturan",
+          href: "/dashboard/settings",
+          icon: Settings,
+        },
+      ],
+    },
   ],
+
   SARPRAS: [
-    { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-    { label: "Data Inventaris", href: "/dashboard/assets", icon: Package },
-    { label: "Gedung & Ruangan", href: "/dashboard/rooms", icon: Building2 },
-    { label: "Peminjaman", href: "/dashboard/borrowings", icon: ClipboardList },
-    { label: "Pemeliharaan", href: "/dashboard/maintenance", icon: Wrench },
-    { label: "Mutasi Barang", href: "/dashboard/mutations", icon: ArrowLeftRight },
-    { label: "Pengadaan", href: "/dashboard/procurements", icon: ShoppingCart },
-    { label: "Penghapusan", href: "/dashboard/disposals", icon: Trash2 },
-    { label: "Laporan", href: "/dashboard/reports", icon: FileBarChart },
+    {
+      title: "UTAMA",
+      items: [
+        {
+          label: "Dashboard",
+          href: "/dashboard",
+          icon: LayoutDashboard,
+        },
+      ],
+    },
+    {
+      title: "MANAJEMEN ASET",
+      items: [
+        {
+          label: "Inventaris Aset",
+          href: "/dashboard/assets",
+          icon: Package,
+        },
+        {
+          label: "Gedung",
+          href: "/dashboard/buildings",
+          icon: Building2,
+        },
+        {
+          label: "Ruangan",
+          href: "/dashboard/rooms",
+          icon: DoorOpen,
+        },
+      ],
+    },
+    {
+      title: "OPERASIONAL",
+      items: [
+        {
+          label: "Peminjaman",
+          href: "/dashboard/borrowings",
+          icon: ClipboardList,
+        },
+        {
+          label: "Pemeliharaan",
+          href: "/dashboard/maintenance",
+          icon: Wrench,
+        },
+        {
+          label: "Mutasi Barang",
+          href: "/dashboard/mutations",
+          icon: ArrowLeftRight,
+        },
+        {
+          label: "Pengadaan",
+          href: "/dashboard/procurements",
+          icon: ShoppingCart,
+        },
+        {
+          label: "Penghapusan",
+          href: "/dashboard/disposals",
+          icon: Trash2,
+        },
+      ],
+    },
+    {
+      title: "LAINNYA",
+      items: [
+        {
+          label: "Laporan",
+          href: "/dashboard/reports",
+          icon: FileBarChart,
+        },
+      ],
+    },
   ],
+
   TEACHER: [
-    { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-    { label: "Lihat Inventaris", href: "/dashboard/assets", icon: Package },
-    { label: "Pengajuan Peminjaman", href: "/dashboard/borrowings", icon: ClipboardList },
-    { label: "Laporan Kerusakan", href: "/dashboard/maintenance", icon: Wrench },
-    { label: "Riwayat Peminjaman", href: "/dashboard/history", icon: FileBarChart },
+    {
+      title: "UTAMA",
+      items: [
+        {
+          label: "Dashboard",
+          href: "/dashboard",
+          icon: LayoutDashboard,
+        },
+      ],
+    },
+    {
+      title: "LAYANAN",
+      items: [
+        {
+          label: "Lihat Inventaris",
+          href: "/dashboard/assets",
+          icon: Package,
+        },
+        {
+          label: "Pengajuan Peminjaman",
+          href: "/dashboard/borrowings",
+          icon: ClipboardList,
+        },
+        {
+          label: "Laporan Kerusakan",
+          href: "/dashboard/maintenance",
+          icon: Wrench,
+        },
+        {
+          label: "Riwayat Peminjaman",
+          href: "/dashboard/history",
+          icon: History,
+        },
+      ],
+    },
   ],
+
   PRINCIPAL: [
-    { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-    { label: "Ringkasan Inventaris", href: "/dashboard/assets", icon: Package },
-    { label: "Persetujuan Pengadaan", href: "/dashboard/procurements", icon: ShoppingCart },
-    { label: "Persetujuan Penghapusan", href: "/dashboard/disposals", icon: Trash2 },
-    { label: "Laporan", href: "/dashboard/reports", icon: FileBarChart },
+    {
+      title: "UTAMA",
+      items: [
+        {
+          label: "Dashboard",
+          href: "/dashboard",
+          icon: LayoutDashboard,
+        },
+      ],
+    },
+    {
+      title: "MONITORING",
+      items: [
+        {
+          label: "Ringkasan Inventaris",
+          href: "/dashboard/assets",
+          icon: Package,
+        },
+        {
+          label: "Persetujuan Pengadaan",
+          href: "/dashboard/procurements",
+          icon: ShoppingCart,
+        },
+        {
+          label: "Persetujuan Penghapusan",
+          href: "/dashboard/disposals",
+          icon: Trash2,
+        },
+        {
+          label: "Laporan",
+          href: "/dashboard/reports",
+          icon: FileBarChart,
+        },
+      ],
+    },
   ],
 };
 
@@ -81,6 +276,33 @@ const roleLabels: Record<UserRole, string> = {
   PRINCIPAL: "Kepala Sekolah",
 };
 
+function getPageTitle(pathname: string) {
+  const allItems = Object.values(navigation).flatMap((groups) =>
+    groups.flatMap((group) => group.items)
+  );
+
+  const matchingItem = allItems
+    .filter(
+      (item) =>
+        pathname === item.href ||
+        (item.href !== "/dashboard" &&
+          pathname.startsWith(`${item.href}/`))
+    )
+    .sort((a, b) => b.href.length - a.href.length)[0];
+
+  if (!matchingItem) return "Dashboard";
+
+  if (pathname.includes("/create") || pathname.includes("/new")) {
+    return `Tambah ${matchingItem.label}`;
+  }
+
+  if (pathname.includes("/edit")) {
+    return `Edit ${matchingItem.label}`;
+  }
+
+  return matchingItem.label;
+}
+
 export default function DashboardShell({
   children,
   user,
@@ -88,110 +310,181 @@ export default function DashboardShell({
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const menuItems = navigation[user.role] ?? [];
+  const menuGroups = navigation[user.role] ?? [];
+  const pageTitle = getPageTitle(pathname);
+  const userInitial = user.name?.trim().charAt(0).toUpperCase() || "U";
+
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [pathname]);
 
   return (
     <div className="min-h-screen bg-slate-100">
+      {/* Overlay Mobile */}
       {sidebarOpen && (
         <button
+          type="button"
           aria-label="Tutup menu"
           onClick={() => setSidebarOpen(false)}
-          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-sm lg:hidden"
         />
       )}
 
+      {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col bg-slate-950 text-white transition-transform duration-300 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-[280px] flex-col border-r border-white/10 bg-slate-950 text-white shadow-2xl transition-transform duration-300 ease-in-out ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         } lg:translate-x-0`}
       >
-        <div className="flex h-20 items-center justify-between border-b border-white/10 px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600">
-              <School size={24} />
+        {/* Brand */}
+        <div className="flex h-[76px] shrink-0 items-center justify-between border-b border-white/10 px-5">
+          <Link
+            href="/dashboard"
+            className="flex items-center gap-3"
+            onClick={() => setSidebarOpen(false)}
+          >
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 shadow-lg shadow-blue-900/40">
+              <School size={24} className="text-white" />
             </div>
+
             <div>
-              <h1 className="text-lg font-bold tracking-wide">SIMSARPRAS</h1>
-              <p className="text-xs text-slate-400">Manajemen Sarpras Sekolah</p>
+              <h1 className="text-lg font-extrabold tracking-wide text-white">
+                SIMSARPRAS
+              </h1>
+              <p className="text-[11px] font-medium text-slate-400">
+                School Asset Management
+              </p>
             </div>
-          </div>
+          </Link>
 
           <button
+            type="button"
             onClick={() => setSidebarOpen(false)}
-            className="rounded-lg p-2 text-slate-400 hover:bg-white/10 lg:hidden"
             aria-label="Tutup sidebar"
+            className="rounded-lg p-2 text-slate-400 transition hover:bg-white/10 hover:text-white lg:hidden"
           >
             <X size={20} />
           </button>
         </div>
 
-        <div className="px-5 pb-3 pt-6">
-          <p className="px-3 text-xs font-semibold uppercase tracking-widest text-slate-500">
-            Menu Utama
-          </p>
-        </div>
-
-        <nav className="flex-1 space-y-1 overflow-y-auto px-4 pb-5">
-          {menuItems.map((item) => {
-            const Icon = item.icon;
-            const active = pathname === item.href;
-
-            return (
-              <a
-                key={item.href}
-                href={item.href}
-                onClick={() => setSidebarOpen(false)}
-                className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${
-                  active
-                    ? "bg-blue-600 text-white shadow-lg shadow-blue-950/30"
-                    : "text-slate-300 hover:bg-white/10 hover:text-white"
-                }`}
-              >
-                <Icon size={19} />
-                <span className="flex-1">{item.label}</span>
-                {active && <ChevronRight size={16} />}
-              </a>
-            );
-          })}
-        </nav>
-
-        <div className="border-t border-white/10 p-4">
-          <div className="flex items-center gap-3 rounded-xl bg-white/5 p-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-600 font-semibold">
-              {user.name.charAt(0).toUpperCase()}
+        {/* User Role */}
+        <div className="mx-4 mt-5 rounded-xl border border-white/10 bg-white/[0.04] p-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-base font-bold text-white">
+              {userInitial}
             </div>
+
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">{user.name}</p>
-              <p className="truncate text-xs text-slate-400">
+              <p className="truncate text-sm font-semibold text-white">
+                {user.name}
+              </p>
+              <p className="mt-0.5 text-xs text-blue-400">
                 {roleLabels[user.role]}
               </p>
             </div>
           </div>
+        </div>
+
+        {/* Navigation */}
+        <nav className="sidebar-scrollbar mt-5 flex-1 space-y-6 overflow-y-auto px-4 pb-5">
+          {menuGroups.map((group) => (
+            <div key={group.title}>
+              <p className="mb-2 px-3 text-[10px] font-bold tracking-[0.16em] text-slate-500">
+                {group.title}
+              </p>
+
+              <div className="space-y-1">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+
+                  const active =
+                    pathname === item.href ||
+                    (item.href !== "/dashboard" &&
+                      pathname.startsWith(`${item.href}/`));
+
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setSidebarOpen(false)}
+                      aria-current={active ? "page" : undefined}
+                      className={`group relative flex items-center gap-3 rounded-xl px-3.5 py-3 text-[13px] font-medium transition-all duration-200 ${
+                        active
+                          ? "bg-blue-600 text-white shadow-lg shadow-blue-950/40"
+                          : "text-slate-400 hover:bg-white/[0.07] hover:text-white"
+                      }`}
+                    >
+                      {active && (
+                        <span className="absolute bottom-2 left-0 top-2 w-1 rounded-r-full bg-blue-300" />
+                      )}
+
+                      <Icon
+                        size={19}
+                        strokeWidth={active ? 2.3 : 1.8}
+                        className={
+                          active
+                            ? "text-white"
+                            : "text-slate-500 transition-colors group-hover:text-blue-400"
+                        }
+                      />
+
+                      <span className="flex-1">{item.label}</span>
+
+                      {active && (
+                        <ChevronRight
+                          size={16}
+                          className="text-blue-100"
+                        />
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        {/* Sidebar Footer */}
+        <div className="shrink-0 border-t border-white/10 p-4">
+          <div className="mb-3 flex items-center gap-2 px-2">
+            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/50" />
+            <p className="text-[11px] font-medium text-slate-400">
+              Sistem aktif
+            </p>
+          </div>
 
           <button
+            type="button"
             onClick={() => signOut({ redirectTo: "/login" })}
-            className="mt-3 flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm text-slate-300 transition hover:bg-red-500/10 hover:text-red-400"
+            className="flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-medium text-slate-400 transition hover:bg-red-500/10 hover:text-red-400"
           >
             <LogOut size={19} />
-            Keluar
+            Keluar dari Sistem
           </button>
+
+          <p className="mt-3 text-center text-[10px] text-slate-600">
+            SIMSARPRAS © 2026
+          </p>
         </div>
       </aside>
 
-      <div className="min-h-screen lg:pl-72">
-        <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-slate-200 bg-white px-5 sm:px-8">
-          <div className="flex items-center gap-3">
+      {/* Main Content */}
+      <div className="min-h-screen lg:pl-[280px]">
+        {/* Header */}
+        <header className="sticky top-0 z-30 flex h-[76px] items-center justify-between border-b border-slate-200 bg-white/95 px-4 shadow-sm backdrop-blur sm:px-7">
+          <div className="flex min-w-0 items-center gap-3">
             <button
+              type="button"
               onClick={() => setSidebarOpen(true)}
-              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
               aria-label="Buka menu"
+              className="rounded-xl border border-slate-200 p-2 text-slate-600 transition hover:bg-slate-100 lg:hidden"
             >
-              <Menu size={23} />
+              <Menu size={21} />
             </button>
 
-            <div>
-              <h2 className="text-lg font-bold text-slate-800">
-                SIMSARPRAS
+            <div className="min-w-0">
+              <h2 className="truncate text-base font-bold text-slate-800 sm:text-lg">
+                {pageTitle}
               </h2>
               <p className="hidden text-xs text-slate-500 sm:block">
                 Sistem Informasi Manajemen Sarana dan Prasarana
@@ -199,22 +492,27 @@ export default function DashboardShell({
             </div>
           </div>
 
-          <div className="hidden items-center gap-3 sm:flex">
-            <div className="text-right">
-              <p className="text-sm font-semibold text-slate-800">
+          {/* Header User */}
+          <div className="flex shrink-0 items-center gap-3">
+            <div className="hidden text-right sm:block">
+              <p className="max-w-[180px] truncate text-sm font-semibold text-slate-800">
                 {user.name}
               </p>
               <p className="text-xs text-slate-500">
                 {roleLabels[user.role]}
               </p>
             </div>
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-800">
-              {user.name.charAt(0).toUpperCase()}
+
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-100 bg-blue-50 text-sm font-bold text-blue-700">
+              {userInitial}
             </div>
           </div>
         </header>
 
-        <main className="p-5 sm:p-8">{children}</main>
+        {/* Page Content */}
+        <main className="min-h-[calc(100vh-76px)] p-4 sm:p-6 lg:p-8">
+          {children}
+        </main>
       </div>
     </div>
   );
