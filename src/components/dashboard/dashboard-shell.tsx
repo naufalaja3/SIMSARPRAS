@@ -88,6 +88,16 @@ const navigation: Record<UserRole, MenuGroup[]> = {
       ],
     },
     {
+      title: "OPERASIONAL",
+      items: [
+        {
+          label: "Peminjaman",
+          href: "/dashboard/borrowings",
+          icon: ClipboardList,
+        },
+      ],
+    },
+    {
       title: "ADMINISTRASI",
       items: [
         {
@@ -248,6 +258,11 @@ const navigation: Record<UserRole, MenuGroup[]> = {
           label: "Ringkasan Inventaris",
           href: "/dashboard/assets",
           icon: Package,
+        },
+        {
+          label: "Monitoring Peminjaman",
+          href: "/dashboard/borrowings",
+          icon: ClipboardList,
         },
         {
           label: "Persetujuan Pengadaan",
