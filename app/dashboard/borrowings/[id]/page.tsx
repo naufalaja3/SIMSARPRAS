@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
+import BorrowingDecision from "./borrowing-decision";
 import {
   ArrowLeft,
   ClipboardList,
@@ -160,6 +161,11 @@ async function BorrowingDetailContent({
   const isRejected = borrowing.status === "REJECTED";
   const isCancelled = borrowing.status === "CANCELLED";
   const isOverdue = borrowing.status === "OVERDUE";
+  const canManageBorrowing =
+  ["ADMIN", "SARPRAS"].includes(currentUser.role);
+
+const canMakeDecision =
+  canManageBorrowing && borrowing.status === "PENDING";
 
   return (
     <div className="space-y-6">
@@ -417,6 +423,12 @@ async function BorrowingDetailContent({
         )}
       </section>
 
+
+      {/* Keputusan Petugas */}
+      {canMakeDecision && (
+        <BorrowingDecision borrowingId={borrowing.id} />
+      )}
+
       {/* Ringkasan status */}
       <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
         <div className="mb-4 flex items-center gap-3">
@@ -502,6 +514,17 @@ async function BorrowingDetailContent({
               </div>
             </>
           )}
+
+          {isRejected && borrowing.rejectionReason && (
+          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-4">
+            <p className="text-sm font-semibold text-red-800">
+              Alasan Penolakan
+            </p>
+            <p className="mt-2 whitespace-pre-wrap text-sm text-red-700">
+              {borrowing.rejectionReason}
+            </p>
+          </div>
+        )}
 
           {isOverdue && (
             <>

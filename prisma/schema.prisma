@@ -291,6 +291,7 @@ model Borrowing {
   approvedAt         DateTime?       @map("approved_at") @db.DateTime(3)
   status             BorrowingStatus @default(PENDING)
   notes              String?         @db.Text
+  rejectionReason    String?         @map("rejection_reason") @db.Text
 
   borrower User  @relation("Borrower", fields: [borrowerId], references: [id], onDelete: Restrict)
   approver User? @relation("BorrowingApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
