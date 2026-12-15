@@ -2,9 +2,14 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
 import { createAuditLog } from "@/src/lib/audit-log";
+
+import {
+  requireAssetUser,
+  requireAssetOwnership,
+  getManagedUnit,
+} from "@/src/lib/asset-access";
 
 import {
   mkdir,
@@ -14,39 +19,6 @@ import {
 
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-
-async function requireAssetAccess() {
-  const session = await auth();
-
-  if (!session?.user?.id) {
-    redirect("/login");
-  }
-
-  const user = await prisma.user.findUnique({
-    where: {
-      id: session.user.id,
-    },
-    select: {
-      id: true,
-      role: true,
-      isActive: true,
-      deletedAt: true,
-    },
-  });
-
-  const allowedRoles = ["ADMIN", "SARPRAS"];
-
-  if (
-    !user ||
-    !allowedRoles.includes(user.role) ||
-    !user.isActive ||
-    user.deletedAt !== null
-  ) {
-    redirect("/dashboard");
-  }
-
-  return user;
-}
 
 function isValidImage(buffer: Buffer, mimeType: string) {
   if (mimeType === "image/jpeg") {
@@ -148,7 +120,10 @@ async function deleteOldAssetPhoto(photoUrl: string | null) {
 
   const fileName = path.basename(photoUrl);
 
-  if (!fileName || fileName !== photoUrl.slice(prefix.length)) {
+  if (
+    !fileName ||
+    fileName !== photoUrl.slice(prefix.length)
+  ) {
     return;
   }
 
@@ -167,14 +142,49 @@ async function deleteOldAssetPhoto(photoUrl: string | null) {
   }
 }
 
+function calculateQuantityAssetStatus(stock: {
+  quantity: number;
+  availableQuantity: number;
+  borrowedQuantity: number;
+  damagedQuantity: number;
+  maintenanceQuantity: number;
+  disposedQuantity: number;
+}) {
+  if (stock.disposedQuantity === stock.quantity) {
+    return "DISPOSED" as const;
+  }
+
+  if (stock.availableQuantity > 0) {
+    return "AVAILABLE" as const;
+  }
+
+  if (stock.borrowedQuantity > 0) {
+    return "BORROWED" as const;
+  }
+
+  if (stock.maintenanceQuantity > 0) {
+    return "MAINTENANCE" as const;
+  }
+
+  return "AVAILABLE" as const;
+}
+
 export async function updateAsset(formData: FormData) {
-  const user = await requireAssetAccess();
+  // =====================================================
+  // 1. AUTENTIKASI DAN OTORISASI
+  // =====================================================
+
+  const user = await requireAssetUser();
+  const managedUnit = getManagedUnit(user.role);
+  const isUnitManager = managedUnit !== null;
 
   const id = String(formData.get("id") ?? "").trim();
 
   if (!id) {
     redirect("/dashboard/assets?error=invalid");
   }
+
+  await requireAssetOwnership(id, user.role);
 
   const existingAsset = await prisma.asset.findUnique({
     where: { id },
@@ -183,6 +193,10 @@ export async function updateAsset(formData: FormData) {
   if (!existingAsset) {
     redirect("/dashboard/assets?error=notfound");
   }
+
+  // =====================================================
+  // 2. AMBIL DATA FORM
+  // =====================================================
 
   const assetCode = String(
     formData.get("assetCode") ?? ""
@@ -240,9 +254,16 @@ export async function updateAsset(formData: FormData) {
     formData.get("roomId") ?? ""
   ).trim();
 
+  const quantityValue = String(
+    formData.get("quantity") ?? ""
+  ).trim();
+
   const photo = formData.get("photo");
 
-  // Validasi data wajib
+  // =====================================================
+  // 3. VALIDASI DATA WAJIB
+  // =====================================================
+
   if (
     !assetCode ||
     !name ||
@@ -257,7 +278,29 @@ export async function updateAsset(formData: FormData) {
     redirect(`/dashboard/assets/${id}/edit?error=invalid`);
   }
 
-  // Validasi kondisi
+  // =====================================================
+  // 4. VALIDASI STOK QUANTITY
+  // =====================================================
+
+  let newQuantity: number | null = null;
+
+  if (existingAsset.trackingType === "QUANTITY") {
+    newQuantity = Number(quantityValue);
+
+    if (
+      !quantityValue ||
+      !Number.isInteger(newQuantity) ||
+      newQuantity < 1 ||
+      newQuantity > 100000
+    ) {
+      redirect(`/dashboard/assets/${id}/edit?error=stock`);
+    }
+  }
+
+  // =====================================================
+  // 5. VALIDASI KONDISI
+  // =====================================================
+
   const allowedConditions = [
     "GOOD",
     "MINOR_DAMAGE",
@@ -268,7 +311,10 @@ export async function updateAsset(formData: FormData) {
     redirect(`/dashboard/assets/${id}/edit?error=invalid`);
   }
 
-  // Validasi status
+  // =====================================================
+  // 6. VALIDASI STATUS
+  // =====================================================
+
   const allowedStatuses = [
     "AVAILABLE",
     "MAINTENANCE",
@@ -285,38 +331,39 @@ export async function updateAsset(formData: FormData) {
     redirect(`/dashboard/assets/${id}/edit?error=invalid`);
   }
 
-  // Validasi kategori
+  // =====================================================
+  // 7. VALIDASI KATEGORI
+  // =====================================================
+
   const category = await prisma.category.findUnique({
-    where: {
-      id: categoryId,
-    },
-    select: {
-      id: true,
-    },
+    where: { id: categoryId },
+    select: { id: true },
   });
 
   if (!category) {
     redirect(`/dashboard/assets/${id}/edit?error=category`);
   }
 
-  // Validasi kode barang duplikat
+  // =====================================================
+  // 8. VALIDASI KODE BARANG
+  // =====================================================
+
   const duplicateAsset = await prisma.asset.findFirst({
     where: {
       assetCode,
-      NOT: {
-        id,
-      },
+      NOT: { id },
     },
-    select: {
-      id: true,
-    },
+    select: { id: true },
   });
 
   if (duplicateAsset) {
     redirect(`/dashboard/assets/${id}/edit?error=duplicate`);
   }
 
-  // Validasi tanggal
+  // =====================================================
+  // 9. VALIDASI TANGGAL PEROLEHAN
+  // =====================================================
+
   let acquisitionDate: Date | null = null;
 
   if (acquisitionDateValue) {
@@ -333,7 +380,10 @@ export async function updateAsset(formData: FormData) {
     }
   }
 
-  // Validasi harga
+  // =====================================================
+  // 10. VALIDASI HARGA PEROLEHAN
+  // =====================================================
+
   let acquisitionCost: string | null = null;
 
   if (acquisitionCostValue) {
@@ -350,22 +400,29 @@ export async function updateAsset(formData: FormData) {
     acquisitionCost = acquisitionCostValue;
   }
 
-  // Validasi pasangan gedung dan ruangan
+  // =====================================================
+  // 11. VALIDASI LOKASI
+  // =====================================================
+
   if (Boolean(buildingId) !== Boolean(roomId)) {
     redirect(`/dashboard/assets/${id}/edit?error=location`);
   }
 
-  // Validasi ruangan yang dipilih
+  if (isUnitManager && (!buildingId || !roomId)) {
+    redirect(`/dashboard/assets/${id}/edit?error=location`);
+  }
+
   if (buildingId && roomId) {
     const selectedRoom = await prisma.room.findFirst({
       where: {
         id: roomId,
         buildingId,
         status: "ACTIVE",
+        ...(managedUnit
+          ? { managementUnit: managedUnit }
+          : {}),
       },
-      select: {
-        id: true,
-      },
+      select: { id: true },
     });
 
     if (!selectedRoom) {
@@ -373,7 +430,10 @@ export async function updateAsset(formData: FormData) {
     }
   }
 
-  // Upload foto baru jika dipilih
+  // =====================================================
+  // 12. UPLOAD FOTO BARU
+  // =====================================================
+
   let uploadedPhoto: Awaited<
     ReturnType<typeof saveAssetPhoto>
   > = null;
@@ -386,7 +446,10 @@ export async function updateAsset(formData: FormData) {
     }
   }
 
-  // Ambil penempatan aktif lama untuk Audit Log
+  // =====================================================
+  // 13. AMBIL PENEMPATAN LAMA UNTUK AUDIT LOG
+  // =====================================================
+
   const oldPlacement = await prisma.assetPlacement.findFirst({
     where: {
       assetId: id,
@@ -413,6 +476,13 @@ export async function updateAsset(formData: FormData) {
     assetCode: existingAsset.assetCode,
     name: existingAsset.name,
     categoryId: existingAsset.categoryId,
+    trackingType: existingAsset.trackingType,
+    quantity: existingAsset.quantity,
+    availableQuantity: existingAsset.availableQuantity,
+    borrowedQuantity: existingAsset.borrowedQuantity,
+    damagedQuantity: existingAsset.damagedQuantity,
+    maintenanceQuantity: existingAsset.maintenanceQuantity,
+    disposedQuantity: existingAsset.disposedQuantity,
     brand: existingAsset.brand,
     model: existingAsset.model,
     serialNumber: existingAsset.serialNumber,
@@ -435,21 +505,54 @@ export async function updateAsset(formData: FormData) {
       : null,
   };
 
+  // =====================================================
+  // 14. TRANSAKSI UPDATE DATABASE
+  // =====================================================
+
   let result;
 
   try {
     result = await prisma.$transaction(async (tx) => {
-      // Periksa kembali ruangan di dalam transaksi
+      // Periksa kembali kepemilikan aset di dalam transaksi.
+      const assetStillManaged = await tx.asset.findFirst({
+        where: {
+          id,
+          ...(managedUnit
+            ? {
+                placements: {
+                  some: {
+                    endDate: null,
+                    room: {
+                      managementUnit: managedUnit,
+                    },
+                  },
+                },
+              }
+            : {}),
+        },
+        select: { id: true },
+      });
+
+      if (!assetStillManaged) {
+        throw new Error("ASSET_ACCESS_DENIED");
+      }
+
+      if (isUnitManager && (!buildingId || !roomId)) {
+        throw new Error("INVALID_ASSET_LOCATION");
+      }
+
+      // Periksa kembali ruangan yang dipilih.
       if (buildingId && roomId) {
         const validRoom = await tx.room.findFirst({
           where: {
             id: roomId,
             buildingId,
             status: "ACTIVE",
+            ...(managedUnit
+              ? { managementUnit: managedUnit }
+              : {}),
           },
-          select: {
-            id: true,
-          },
+          select: { id: true },
         });
 
         if (!validRoom) {
@@ -457,7 +560,7 @@ export async function updateAsset(formData: FormData) {
         }
       }
 
-      // Ambil penempatan aktif terbaru
+      // Ambil penempatan aktif terbaru.
       const currentPlacement = await tx.assetPlacement.findFirst({
         where: {
           assetId: id,
@@ -471,9 +574,8 @@ export async function updateAsset(formData: FormData) {
       const newRoomId = roomId || null;
       const oldRoomId = currentPlacement?.roomId ?? null;
 
-      // Perubahan lokasi hanya diproses jika berbeda
+      // Proses perubahan lokasi jika berbeda.
       if (newRoomId !== oldRoomId) {
-        // Tutup riwayat penempatan sebelumnya
         if (currentPlacement) {
           await tx.assetPlacement.update({
             where: {
@@ -485,7 +587,6 @@ export async function updateAsset(formData: FormData) {
           });
         }
 
-        // Buat riwayat penempatan baru jika lokasi dipilih
         if (newRoomId) {
           await tx.assetPlacement.create({
             data: {
@@ -500,11 +601,80 @@ export async function updateAsset(formData: FormData) {
         }
       }
 
-      // Perbarui informasi aset
+      // Ambil stok terbaru dari database.
+      const currentAsset = await tx.asset.findUnique({
+        where: { id },
+      });
+
+      if (!currentAsset) {
+        throw new Error("ASSET_NOT_FOUND");
+      }
+
+      let stockUpdate = {};
+
+      let finalStatus = status as
+        | "AVAILABLE"
+        | "BORROWED"
+        | "MAINTENANCE"
+        | "DISPOSED";
+
+      if (currentAsset.trackingType === "QUANTITY") {
+        if (newQuantity === null) {
+          throw new Error("INVALID_STOCK");
+        }
+
+        const currentTotal =
+          currentAsset.availableQuantity +
+          currentAsset.borrowedQuantity +
+          currentAsset.damagedQuantity +
+          currentAsset.maintenanceQuantity +
+          currentAsset.disposedQuantity;
+
+        // Pastikan stok lama konsisten.
+        if (currentTotal !== currentAsset.quantity) {
+          throw new Error("INVALID_STOCK");
+        }
+
+        const difference =
+          newQuantity - currentAsset.quantity;
+
+        // Penambahan masuk ke stok tersedia.
+        // Pengurangan hanya mengambil stok tersedia.
+        const newAvailableQuantity =
+          currentAsset.availableQuantity + difference;
+
+        if (newAvailableQuantity < 0) {
+          throw new Error("INVALID_STOCK");
+        }
+
+        const newStock = {
+          quantity: newQuantity,
+          availableQuantity: newAvailableQuantity,
+          borrowedQuantity: currentAsset.borrowedQuantity,
+          damagedQuantity: currentAsset.damagedQuantity,
+          maintenanceQuantity: currentAsset.maintenanceQuantity,
+          disposedQuantity: currentAsset.disposedQuantity,
+        };
+
+        const newStockTotal =
+          newStock.availableQuantity +
+          newStock.borrowedQuantity +
+          newStock.damagedQuantity +
+          newStock.maintenanceQuantity +
+          newStock.disposedQuantity;
+
+        if (newStockTotal !== newStock.quantity) {
+          throw new Error("INVALID_STOCK");
+        }
+
+        stockUpdate = newStock;
+
+        finalStatus = calculateQuantityAssetStatus(newStock);
+      }
+
+      // Perbarui informasi aset.
       const updatedAsset = await tx.asset.update({
-        where: {
-          id,
-        },
+        where: { id },
         data: {
           assetCode,
           name,
@@ -519,19 +689,16 @@ export async function updateAsset(formData: FormData) {
             | "GOOD"
             | "MINOR_DAMAGE"
             | "MAJOR_DAMAGE",
-          status: status as
-            | "AVAILABLE"
-            | "BORROWED"
-            | "MAINTENANCE"
-            | "DISPOSED",
+          status: finalStatus,
           description: description || null,
+          ...stockUpdate,
           ...(uploadedPhoto
             ? { photoUrl: uploadedPhoto.photoUrl }
             : {}),
         },
       });
 
-      // Ambil lokasi terbaru
+      // Ambil lokasi terbaru.
       const newPlacement = await tx.assetPlacement.findFirst({
         where: {
           assetId: id,
@@ -560,7 +727,7 @@ export async function updateAsset(formData: FormData) {
       };
     });
   } catch (error) {
-    // Hapus foto baru jika proses database gagal
+    // Hapus foto baru jika proses database gagal.
     if (uploadedPhoto) {
       try {
         await unlink(uploadedPhoto.photoPath);
@@ -577,6 +744,20 @@ export async function updateAsset(formData: FormData) {
     }
 
     if (
+      error instanceof Error &&
+      error.message === "ASSET_ACCESS_DENIED"
+    ) {
+      redirect("/dashboard/assets?error=notfound");
+    }
+
+    if (
+      error instanceof Error &&
+      error.message === "INVALID_STOCK"
+    ) {
+      redirect(`/dashboard/assets/${id}/edit?error=stock`);
+    }
+
+    if (
       typeof error === "object" &&
       error !== null &&
       "code" in error &&
@@ -588,6 +769,10 @@ export async function updateAsset(formData: FormData) {
     throw error;
   }
 
+  // =====================================================
+  // 15. AUDIT LOG
+  // =====================================================
+
   const updatedAsset = result.asset;
   const newPlacement = result.placement;
 
@@ -595,6 +780,13 @@ export async function updateAsset(formData: FormData) {
     assetCode: updatedAsset.assetCode,
     name: updatedAsset.name,
     categoryId: updatedAsset.categoryId,
+    trackingType: updatedAsset.trackingType,
+    quantity: updatedAsset.quantity,
+    availableQuantity: updatedAsset.availableQuantity,
+    borrowedQuantity: updatedAsset.borrowedQuantity,
+    damagedQuantity: updatedAsset.damagedQuantity,
+    maintenanceQuantity: updatedAsset.maintenanceQuantity,
+    disposedQuantity: updatedAsset.disposedQuantity,
     brand: updatedAsset.brand,
     model: updatedAsset.model,
     serialNumber: updatedAsset.serialNumber,
@@ -617,7 +809,6 @@ export async function updateAsset(formData: FormData) {
       : null,
   };
 
-  // Catat perubahan ke Audit Log
   await createAuditLog({
     userId: user.id,
     action: "UPDATE",
@@ -627,7 +818,10 @@ export async function updateAsset(formData: FormData) {
     newValues,
   });
 
-  // Hapus foto lama setelah database berhasil diperbarui
+  // =====================================================
+  // 16. HAPUS FOTO LAMA
+  // =====================================================
+
   if (
     uploadedPhoto &&
     existingAsset.photoUrl !== uploadedPhoto.photoUrl

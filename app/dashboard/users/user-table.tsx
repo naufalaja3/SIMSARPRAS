@@ -1,13 +1,13 @@
-
 "use client";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Pencil, Search, RotateCcw } from "lucide-react";
+
+import type { UserRole } from "@/src/generated/prisma/enums";
+
 import UserStatusButton from "@/src/components/dashboard/users/user-status-button";
 import DeleteUserButton from "@/src/components/dashboard/users/delete-user-button";
-
-type UserRole = "ADMIN" | "SARPRAS" | "TEACHER" | "PRINCIPAL";
 
 type User = {
   id: string;
@@ -20,10 +20,15 @@ type User = {
 };
 
 const roleLabels: Record<UserRole, string> = {
-  ADMIN: "Administrator",
-  SARPRAS: "Petugas Sarpras",
-  TEACHER: "Guru / Staff",
-  PRINCIPAL: "Kepala Sekolah",
+  WAKASEK_SARPRAS: "Wakil Kepala Sekolah Sarpras",
+  KEPALA_LAB: "Kepala Laboratorium",
+  KEPALA_TU: "Kepala Tata Usaha",
+
+  // Role lama untuk kompatibilitas data historis
+  ADMIN: "Administrator (Role Lama)",
+  SARPRAS: "Petugas Sarpras (Role Lama)",
+  TEACHER: "Guru / Staff (Nonaktif)",
+  PRINCIPAL: "Kepala Sekolah (Nonaktif)",
 };
 
 export default function UsersTable({

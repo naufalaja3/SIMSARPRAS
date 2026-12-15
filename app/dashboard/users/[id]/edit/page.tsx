@@ -27,7 +27,7 @@ async function EditUserContent({
 
   const session = await auth();
 
-  if (!session?.user || session.user.role !== "ADMIN") {
+  if (!session?.user || session.user.role !== "WAKASEK_SARPRAS") {
     redirect("/dashboard");
   }
 

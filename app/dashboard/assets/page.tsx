@@ -1,7 +1,6 @@
 
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -12,8 +11,11 @@ import {
   ImageIcon,
 } from "lucide-react";
 
-import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
+import {
+  requireAssetUser,
+  getAssetScopeWhere,
+} from "@/src/lib/asset-access";
 
 type AssetsPageProps = {
   searchParams: Promise<{
@@ -40,35 +42,14 @@ const allowedStatuses = [
 async function AssetsContent({ searchParams }: AssetsPageProps) {
   await connection();
 
-  const session = await auth();
+  // Validasi akun dan role dari database
+  const currentUser = await requireAssetUser();
 
-  if (!session?.user?.id) {
-    redirect("/login");
-  }
+  // Wakasek: semua aset
+  // Kepala Lab: aset di ruangan Laboratorium
+  // Kepala TU: aset di ruangan TU
+  const assetScope = getAssetScopeWhere(currentUser.role);
 
-  const currentUser = await prisma.user.findUnique({
-    where: {
-      id: session.user.id,
-    },
-    select: {
-      role: true,
-      isActive: true,
-      deletedAt: true,
-    },
-  });
-
-  const allowedRoles = ["ADMIN", "SARPRAS"];
-
-  if (
-    !currentUser ||
-    !allowedRoles.includes(currentUser.role) ||
-    !currentUser.isActive ||
-    currentUser.deletedAt !== null
-  ) {
-    redirect("/dashboard");
-  }
-
-  // Parameter pencarian dan filter
   const params = await searchParams;
 
   const search = params.search?.trim() ?? "";
@@ -76,7 +57,6 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
   const condition = params.condition ?? "";
   const status = params.status ?? "";
 
-  // Validasi filter kondisi dan status
   const validCondition = allowedConditions.includes(condition)
     ? condition
     : "";
@@ -84,6 +64,44 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
   const validStatus = allowedStatuses.includes(status)
     ? status
     : "";
+
+  // Filter utama inventaris
+  const assetWhere = {
+    ...assetScope,
+
+    ...(search
+      ? {
+          OR: [
+            { name: { contains: search } },
+            { assetCode: { contains: search } },
+            { brand: { contains: search } },
+            { model: { contains: search } },
+            { serialNumber: { contains: search } },
+          ],
+        }
+      : {}),
+
+    ...(categoryId ? { categoryId } : {}),
+
+    ...(validCondition
+      ? {
+          condition: validCondition as
+            | "GOOD"
+            | "MINOR_DAMAGE"
+            | "MAJOR_DAMAGE",
+        }
+      : {}),
+
+    ...(validStatus
+      ? {
+          status: validStatus as
+            | "AVAILABLE"
+            | "BORROWED"
+            | "MAINTENANCE"
+            | "DISPOSED",
+        }
+      : {}),
+  };
 
   // Mengambil data inventaris dan statistik
   const [
@@ -95,40 +113,7 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
     categories,
   ] = await Promise.all([
     prisma.asset.findMany({
-      where: {
-        ...(search
-          ? {
-              OR: [
-                { name: { contains: search } },
-                { assetCode: { contains: search } },
-                { brand: { contains: search } },
-                { model: { contains: search } },
-                { serialNumber: { contains: search } },
-              ],
-            }
-          : {}),
-
-        ...(categoryId ? { categoryId } : {}),
-
-        ...(validCondition
-          ? {
-              condition: validCondition as
-                | "GOOD"
-                | "MINOR_DAMAGE"
-                | "MAJOR_DAMAGE",
-            }
-          : {}),
-
-        ...(validStatus
-          ? {
-              status: validStatus as
-                | "AVAILABLE"
-                | "BORROWED"
-                | "MAINTENANCE"
-                | "DISPOSED",
-            }
-          : {}),
-      },
+      where: assetWhere,
 
       orderBy: {
         createdAt: "desc",
@@ -158,22 +143,27 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
       },
     }),
 
-    prisma.asset.count(),
+    prisma.asset.count({
+      where: assetScope,
+    }),
 
     prisma.asset.count({
       where: {
+        ...assetScope,
         status: "AVAILABLE",
       },
     }),
 
     prisma.asset.count({
       where: {
+        ...assetScope,
         status: "BORROWED",
       },
     }),
 
     prisma.asset.count({
       where: {
+        ...assetScope,
         status: "MAINTENANCE",
       },
     }),
@@ -189,14 +179,12 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
     }),
   ]);
 
-  // Label kondisi
   const conditionLabels: Record<string, string> = {
     GOOD: "Baik",
     MINOR_DAMAGE: "Rusak Ringan",
     MAJOR_DAMAGE: "Rusak Berat",
   };
 
-  // Label status
   const statusLabels: Record<string, string> = {
     AVAILABLE: "Tersedia",
     BORROWED: "Dipinjam",
@@ -204,7 +192,6 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
     DISPOSED: "Dihapus",
   };
 
-  // Warna status
   const statusColors: Record<string, string> = {
     AVAILABLE: "bg-green-50 text-green-700",
     BORROWED: "bg-blue-50 text-blue-700",
@@ -212,7 +199,6 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
     DISPOSED: "bg-red-50 text-red-700",
   };
 
-  // Warna kondisi
   const conditionColors: Record<string, string> = {
     GOOD: "bg-green-50 text-green-700",
     MINOR_DAMAGE: "bg-yellow-50 text-yellow-700",
@@ -227,6 +213,12 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
     (category) => category.id === categoryId
   );
 
+  const roleDescriptions: Record<string, string> = {
+    WAKASEK_SARPRAS: "Kelola seluruh inventaris barang sekolah.",
+    KEPALA_LAB: "Menampilkan inventaris seluruh laboratorium.",
+    KEPALA_TU: "Menampilkan inventaris unit Tata Usaha.",
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -237,7 +229,7 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
           </h1>
 
           <p className="mt-1 text-sm text-gray-500">
-            Kelola seluruh data inventaris barang sekolah.
+            {roleDescriptions[currentUser.role]}
           </p>
         </div>
 
@@ -250,7 +242,7 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
         </Link>
       </div>
 
-      {/* Statistik Keseluruhan */}
+      {/* Statistik */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-gray-200 bg-white p-5">
           <div className="flex items-center gap-4">
@@ -309,17 +301,16 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
           </h2>
 
           <p className="mt-1 text-sm text-gray-500">
-            Seluruh barang yang terdaftar dalam sistem.
+            Barang yang dapat diakses berdasarkan unit pengelolaan.
           </p>
 
-          {/* Search dan Filter Horizontal */}
+          {/* Search dan Filter */}
           <div className="mt-5 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
             <form
               action="/dashboard/assets"
               method="GET"
               className="flex flex-col gap-3 lg:flex-row lg:items-center"
             >
-              {/* Input Pencarian */}
               <div className="min-w-0 flex-1">
                 <input
                   type="text"
@@ -330,7 +321,6 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                 />
               </div>
 
-              {/* Filter Kategori */}
               <div className="w-full lg:w-[160px]">
                 <select
                   name="category"
@@ -351,7 +341,6 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                 </select>
               </div>
 
-              {/* Filter Kondisi */}
               <div className="w-full lg:w-[145px]">
                 <select
                   name="condition"
@@ -366,7 +355,6 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                 </select>
               </div>
 
-              {/* Filter Status */}
               <div className="w-full lg:w-[145px]">
                 <select
                   name="status"
@@ -382,7 +370,6 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                 </select>
               </div>
 
-              {/* Tombol Cari */}
               <button
                 type="submit"
                 className="h-[52px] rounded-xl bg-blue-600 px-6 text-sm font-semibold text-white transition hover:bg-blue-700"
@@ -390,7 +377,6 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                 Cari
               </button>
 
-              {/* Tombol Reset */}
               <Link
                 href="/dashboard/assets"
                 className="flex h-[52px] items-center justify-center rounded-xl border border-gray-300 px-5 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
@@ -478,13 +464,11 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                       key={asset.id}
                       className="transition hover:bg-gray-50"
                     >
-                      <td className="px-5 py-4 text-center text-gray-500 ">
+                      <td className="px-5 py-4 text-center text-gray-500">
                         {index + 1}
                       </td>
 
-                      {/* Thumbnail Foto */}
                       <td className="px-5 py-4">
-
                         <div className="mx-auto flex h-14 w-14 items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-gray-50">
                           {asset.photoUrl ? (
                             <Image
@@ -504,13 +488,13 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                         </div>
                       </td>
 
-                      <td className="px-5 py-4 text-center">
-                        <span className="rounded-md bg-blue-50 px-2.5 py-1 font-mono text-xs font-semibold text-blue-700 text-center">
+                      <td className="px-5 py-4">
+                        <span className="rounded-md bg-blue-50 px-2.5 py-1 font-mono text-xs font-semibold text-blue-700">
                           {asset.assetCode}
                         </span>
                       </td>
 
-                      <td className="px-5 py-4 font-medium text-gray-900 text-center">
+                      <td className="px-5 py-4 font-medium text-gray-900">
                         {asset.name}
 
                         {asset.brand && (
@@ -520,15 +504,15 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                         )}
                       </td>
 
-                      <td className="px-5 py-4 text-gray-700 text-center">
+                      <td className="px-5 py-4 text-gray-700">
                         {asset.category.name}
                       </td>
 
-                      <td className="px-5 py-4 text-gray-600 text-center">
+                      <td className="px-5 py-4 text-gray-600">
                         {location}
                       </td>
 
-                      <td className="px-5 py-4 text-center">
+                      <td className="px-5 py-4">
                         <span
                           className={`inline-flex items-center justify-center rounded-full px-3 py-1 text-xs font-semibold ${
                             conditionColors[asset.condition]
@@ -538,7 +522,7 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                         </span>
                       </td>
 
-                      <td className="px-5 py-4 text-center">
+                      <td className="px-5 py-4">
                         <span
                           className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
                             statusColors[asset.status]
@@ -548,7 +532,7 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                         </span>
                       </td>
 
-                      <td className="px-5 py-4 text-center">
+                      <td className="px-5 py-4">
                         <div className="flex items-center justify-center gap-2">
                           <Link
                             href={`/dashboard/assets/${asset.id}`}

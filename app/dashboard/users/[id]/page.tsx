@@ -17,11 +17,16 @@ import {
 import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
 
-const roleLabels = {
-  ADMIN: "Administrator",
-  SARPRAS: "Petugas Sarpras",
-  TEACHER: "Guru / Staff",
-  PRINCIPAL: "Kepala Sekolah",
+const roleLabels: Record<string, string> = {
+  WAKASEK_SARPRAS: "Wakil Kepala Sekolah Sarpras",
+  KEPALA_LAB: "Kepala Laboratorium",
+  KEPALA_TU: "Kepala Tata Usaha",
+
+  // Role lama untuk kompatibilitas data historis
+  ADMIN: "Administrator (Role Lama)",
+  SARPRAS: "Petugas Sarpras (Role Lama)",
+  TEACHER: "Guru / Staff (Nonaktif)",
+  PRINCIPAL: "Kepala Sekolah (Nonaktif)",
 };
 
 type UserDetailProps = {
@@ -34,7 +39,7 @@ async function UserDetail({ params }: UserDetailProps) {
   const session = await auth();
 
   // Hanya ADMIN yang boleh mengakses halaman ini
-  if (!session?.user || session.user.role !== "ADMIN") {
+  if (!session?.user || session.user.role !== "WAKASEK_SARPRAS") {
     redirect("/dashboard");
   }
 

@@ -6,6 +6,19 @@ import { prisma } from "@/src/lib/prisma";
 import { auth } from "@/src/auth";
 import DashboardShell from "@/src/components/dashboard/dashboard-shell";
 
+type UserRole =
+  | "WAKASEK_SARPRAS"
+  | "KEPALA_LAB"
+  | "KEPALA_TU";
+
+function isUserRole(role: string): role is UserRole {
+  return (
+    role === "WAKASEK_SARPRAS" ||
+    role === "KEPALA_LAB" ||
+    role === "KEPALA_TU"
+  );
+}
+
 async function AuthenticatedLayout({
   children,
 }: {
@@ -19,7 +32,7 @@ async function AuthenticatedLayout({
     redirect("/login");
   }
 
-  // Validasi akun langsung ke database
+  // Validasi akun langsung ke database.
   const currentUser = await prisma.user.findUnique({
     where: {
       id: session.user.id,
@@ -33,13 +46,18 @@ async function AuthenticatedLayout({
     },
   });
 
-  // Pastikan akun masih tersedia dan aktif
+  // Pastikan akun masih tersedia dan aktif.
   if (
     !currentUser ||
     !currentUser.isActive ||
     currentUser.deletedAt !== null
   ) {
     redirect("/login?error=account_disabled");
+  }
+
+  // Pastikan pengguna hanya memiliki salah satu dari tiga role baru.
+  if (!isUserRole(currentUser.role)) {
+    redirect("/login?error=invalid_role");
   }
 
   return (

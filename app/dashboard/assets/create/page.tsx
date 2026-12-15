@@ -1,16 +1,19 @@
 
 import { createAsset } from "../actions";
 import { Suspense } from "react";
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Save } from "lucide-react";
 import { connection } from "next/server";
 
-import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
+import {
+  requireAssetUser,
+  getManagedUnit,
+} from "@/src/lib/asset-access";
 
 import AssetPhotoInput from "./asset-photo-input";
 import AssetLocationInput from "./asset-location-input";
+import AssetTrackingInput from "./asset-tracking-input";
 
 async function CreateAssetContent({
   searchParams,
@@ -21,33 +24,9 @@ async function CreateAssetContent({
 }) {
   await connection();
 
-  const session = await auth();
-
-  if (!session?.user?.id) {
-    redirect("/login");
-  }
-
-  const currentUser = await prisma.user.findUnique({
-    where: {
-      id: session.user.id,
-    },
-    select: {
-      role: true,
-      isActive: true,
-      deletedAt: true,
-    },
-  });
-
-  const allowedRoles = ["ADMIN", "SARPRAS"];
-
-  if (
-    !currentUser ||
-    !allowedRoles.includes(currentUser.role) ||
-    !currentUser.isActive ||
-    currentUser.deletedAt !== null
-  ) {
-    redirect("/dashboard");
-  }
+  const user = await requireAssetUser();
+  const managedUnit = getManagedUnit(user.role);
+  const isUnitManager = managedUnit !== null;
 
   const params = await searchParams;
 
@@ -58,18 +37,15 @@ async function CreateAssetContent({
     photo:
       "Foto tidak valid. Gunakan JPG, PNG, atau WEBP dengan ukuran maksimal 2 MB.",
     location:
-      "Gedung atau ruangan yang dipilih tidak valid. Silakan periksa kembali lokasi penyimpanan.",
+      "Gedung atau ruangan yang dipilih tidak valid atau berada di luar kewenangan Anda.",
   };
 
   const errorMessage = params.error
     ? errorMessages[params.error]
     : undefined;
 
-  // Mengambil kategori
   const categories = await prisma.category.findMany({
-    orderBy: {
-      name: "asc",
-    },
+    orderBy: { name: "asc" },
     select: {
       id: true,
       name: true,
@@ -77,11 +53,22 @@ async function CreateAssetContent({
     },
   });
 
-  // Mengambil data gedung
+  const roomWhere = {
+    status: "ACTIVE" as const,
+    ...(managedUnit
+      ? { managementUnit: managedUnit }
+      : {}),
+  };
+
   const buildings = await prisma.building.findMany({
-    orderBy: {
-      name: "asc",
-    },
+    where: managedUnit
+      ? {
+          rooms: {
+            some: roomWhere,
+          },
+        }
+      : {},
+    orderBy: { name: "asc" },
     select: {
       id: true,
       name: true,
@@ -89,14 +76,9 @@ async function CreateAssetContent({
     },
   });
 
-  // Mengambil ruangan yang masih aktif
   const rooms = await prisma.room.findMany({
-    where: {
-      status: "ACTIVE",
-    },
-    orderBy: {
-      name: "asc",
-    },
+    where: roomWhere,
+    orderBy: { name: "asc" },
     select: {
       id: true,
       name: true,
@@ -111,9 +93,16 @@ async function CreateAssetContent({
   const labelClass =
     "mb-2 block text-sm font-semibold text-gray-900";
 
+  const unitDescription =
+    user.role === "KEPALA_LAB"
+      ? "Anda hanya dapat menambahkan aset ke ruangan laboratorium."
+      : user.role === "KEPALA_TU"
+        ? "Anda hanya dapat menambahkan aset ke ruangan Tata Usaha."
+        : "Anda dapat menambahkan aset ke seluruh ruangan yang tersedia.";
+
   return (
     <div className="space-y-6">
-      {/* Header */}
+      {/* HEADER */}
       <div>
         <Link
           href="/dashboard/assets"
@@ -132,14 +121,25 @@ async function CreateAssetContent({
         </p>
       </div>
 
-      {/* Pesan error */}
+      {/* PESAN ERROR */}
       {errorMessage && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {errorMessage}
         </div>
       )}
 
-      {/* Form tambah barang */}
+      {/* INFORMASI KEWENANGAN */}
+      <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
+        <p className="text-sm font-medium text-blue-900">
+          Informasi pengelolaan aset
+        </p>
+
+        <p className="mt-1 text-sm text-blue-800">
+          {unitDescription}
+        </p>
+      </div>
+
+      {/* FORM TAMBAH BARANG */}
       {categories.length === 0 ? (
         <div className="rounded-xl border border-yellow-200 bg-yellow-50 p-5">
           <p className="font-semibold text-yellow-900">
@@ -147,21 +147,21 @@ async function CreateAssetContent({
           </p>
 
           <p className="mt-1 text-sm text-yellow-800">
-            Tambahkan kategori barang terlebih dahulu sebelum memasukkan inventaris.
+            Belum ada kategori barang. Hubungi Wakasek Sarpras
+            untuk menambahkan kategori terlebih dahulu.
           </p>
 
-          <Link
-            href="/dashboard/categories/create"
-            className="mt-3 inline-flex text-sm font-semibold text-blue-700 hover:underline"
-          >
-            Tambah Kategori
-          </Link>
+          {user.role === "WAKASEK_SARPRAS" && (
+            <Link
+              href="/dashboard/categories/create"
+              className="mt-3 inline-flex text-sm font-semibold text-blue-700 hover:underline"
+            >
+              Tambah Kategori
+            </Link>
+          )}
         </div>
       ) : (
-        <form
-          action={createAsset}
-          className="space-y-6"
-        >
+        <form action={createAsset} className="space-y-6">
           {/* INFORMASI BARANG */}
           <div className="rounded-xl border border-gray-200 bg-white p-6">
             <h2 className="mb-5 font-semibold text-gray-900">
@@ -170,10 +170,7 @@ async function CreateAssetContent({
 
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               <div>
-                <label
-                  htmlFor="assetCode"
-                  className={labelClass}
-                >
+                <label htmlFor="assetCode" className={labelClass}>
                   Kode Barang <span className="text-red-600">*</span>
                 </label>
 
@@ -189,10 +186,7 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label
-                  htmlFor="name"
-                  className={labelClass}
-                >
+                <label htmlFor="name" className={labelClass}>
                   Nama Barang <span className="text-red-600">*</span>
                 </label>
 
@@ -200,7 +194,7 @@ async function CreateAssetContent({
                   id="name"
                   name="name"
                   type="text"
-                  placeholder="Contoh: Laptop Lenovo"
+                  placeholder="Contoh: Kursi Siswa"
                   required
                   maxLength={150}
                   className={inputClass}
@@ -208,10 +202,7 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label
-                  htmlFor="categoryId"
-                  className={labelClass}
-                >
+                <label htmlFor="categoryId" className={labelClass}>
                   Kategori <span className="text-red-600">*</span>
                 </label>
 
@@ -227,10 +218,7 @@ async function CreateAssetContent({
                   </option>
 
                   {categories.map((category) => (
-                    <option
-                      key={category.id}
-                      value={category.id}
-                    >
+                    <option key={category.id} value={category.id}>
                       {category.code} - {category.name}
                     </option>
                   ))}
@@ -238,10 +226,7 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label
-                  htmlFor="brand"
-                  className={labelClass}
-                >
+                <label htmlFor="brand" className={labelClass}>
                   Merek
                 </label>
 
@@ -256,10 +241,7 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label
-                  htmlFor="model"
-                  className={labelClass}
-                >
+                <label htmlFor="model" className={labelClass}>
                   Model / Tipe
                 </label>
 
@@ -274,10 +256,7 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label
-                  htmlFor="serialNumber"
-                  className={labelClass}
-                >
+                <label htmlFor="serialNumber" className={labelClass}>
                   Nomor Seri
                 </label>
 
@@ -286,10 +265,13 @@ async function CreateAssetContent({
                   name="serialNumber"
                   type="text"
                   maxLength={100}
-                  placeholder="Masukkan nomor seri"
+                  placeholder="Masukkan nomor seri jika tersedia"
                   className={inputClass}
                 />
               </div>
+
+              {/* JENIS PELACAKAN DAN JUMLAH */}
+              <AssetTrackingInput />
             </div>
           </div>
 
@@ -297,31 +279,45 @@ async function CreateAssetContent({
           <div className="rounded-xl border border-gray-200 bg-white p-6">
             <h2 className="mb-2 font-semibold text-gray-900">
               Lokasi Penyimpanan
+              {isUnitManager && (
+                <span className="text-red-600"> *</span>
+              )}
             </h2>
 
             <p className="mb-5 text-sm text-gray-600">
-              Tentukan gedung dan ruangan tempat barang disimpan.
-              Lokasi dapat dikosongkan jika barang belum memiliki
-              ruangan tetap.
+              {isUnitManager
+                ? "Pilih gedung dan ruangan tempat barang disimpan. Lokasi wajib dipilih sesuai unit pengelolaan Anda."
+                : "Tentukan gedung dan ruangan tempat barang disimpan. Lokasi boleh dikosongkan jika barang belum memiliki ruangan tetap."}
             </p>
 
-            {buildings.length === 0 ? (
+            {buildings.length === 0 || rooms.length === 0 ? (
               <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-4">
                 <p className="text-sm font-medium text-yellow-900">
-                  Data gedung belum tersedia.
+                  {isUnitManager
+                    ? "Belum ada ruangan aktif yang tersedia untuk unit pengelolaan Anda."
+                    : "Belum ada gedung atau ruangan yang tersedia."}
                 </p>
 
-                <Link
-                  href="/dashboard/buildings"
-                  className="mt-2 inline-flex text-sm font-semibold text-blue-700 hover:underline"
-                >
-                  Kelola Gedung
-                </Link>
+                <p className="mt-1 text-sm text-yellow-800">
+                  {isUnitManager
+                    ? "Hubungi Wakasek Sarpras untuk memastikan ruangan unit Anda sudah dibuat dan diaktifkan."
+                    : "Tambahkan gedung dan ruangan terlebih dahulu sebelum menentukan lokasi aset."}
+                </p>
+
+                {user.role === "WAKASEK_SARPRAS" && (
+                  <Link
+                    href="/dashboard/buildings"
+                    className="mt-2 inline-flex text-sm font-semibold text-blue-700 hover:underline"
+                  >
+                    Kelola Gedung
+                  </Link>
+                )}
               </div>
             ) : (
               <AssetLocationInput
                 buildings={buildings}
                 rooms={rooms}
+                required={isUnitManager}
               />
             )}
           </div>
@@ -343,10 +339,7 @@ async function CreateAssetContent({
 
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               <div>
-                <label
-                  htmlFor="acquisitionDate"
-                  className={labelClass}
-                >
+                <label htmlFor="acquisitionDate" className={labelClass}>
                   Tanggal Perolehan
                 </label>
 
@@ -359,10 +352,7 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label
-                  htmlFor="acquisitionSource"
-                  className={labelClass}
-                >
+                <label htmlFor="acquisitionSource" className={labelClass}>
                   Sumber Perolehan
                 </label>
 
@@ -377,10 +367,7 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label
-                  htmlFor="acquisitionCost"
-                  className={labelClass}
-                >
+                <label htmlFor="acquisitionCost" className={labelClass}>
                   Harga Perolehan (Rp)
                 </label>
 
@@ -405,10 +392,7 @@ async function CreateAssetContent({
 
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               <div>
-                <label
-                  htmlFor="condition"
-                  className={labelClass}
-                >
+                <label htmlFor="condition" className={labelClass}>
                   Kondisi Barang
                 </label>
 
@@ -425,10 +409,7 @@ async function CreateAssetContent({
               </div>
 
               <div>
-                <label
-                  htmlFor="status"
-                  className={labelClass}
-                >
+                <label htmlFor="status" className={labelClass}>
                   Status Barang
                 </label>
 
@@ -444,10 +425,7 @@ async function CreateAssetContent({
               </div>
 
               <div className="md:col-span-2">
-                <label
-                  htmlFor="description"
-                  className={labelClass}
-                >
+                <label htmlFor="description" className={labelClass}>
                   Deskripsi / Keterangan
                 </label>
 

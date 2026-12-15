@@ -1,7 +1,8 @@
 
 import { Suspense } from "react";
+import RestoreDamagedStockForm from "./restore-damaged-stock-form";
 import { connection } from "next/server";
-import { redirect, notFound } from "next/navigation";
+import { notFound } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -11,10 +12,14 @@ import {
   MapPin,
   CalendarDays,
   ClipboardList,
+  Boxes,
 } from "lucide-react";
 
-import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
+import {
+  requireAssetUser,
+  requireAssetOwnership,
+} from "@/src/lib/asset-access";
 
 type AssetDetailPageProps = {
   params: Promise<{
@@ -27,35 +32,11 @@ async function AssetDetailContent({
 }: AssetDetailPageProps) {
   await connection();
 
-  const session = await auth();
-
-  if (!session?.user?.id) {
-    redirect("/login");
-  }
-
-  const currentUser = await prisma.user.findUnique({
-    where: {
-      id: session.user.id,
-    },
-    select: {
-      role: true,
-      isActive: true,
-      deletedAt: true,
-    },
-  });
-
-  const allowedRoles = ["ADMIN", "SARPRAS"];
-
-  if (
-    !currentUser ||
-    !allowedRoles.includes(currentUser.role) ||
-    !currentUser.isActive ||
-    currentUser.deletedAt !== null
-  ) {
-    redirect("/dashboard");
-  }
-
+  const user = await requireAssetUser();
   const { id } = await params;
+
+  // Pastikan aset berada dalam kewenangan pengguna
+  await requireAssetOwnership(id, user.role);
 
   const asset = await prisma.asset.findUnique({
     where: {
@@ -149,9 +130,56 @@ async function AssetDetailContent({
   const creatorName =
     asset.creator.name || asset.creator.username;
 
+  const isQuantityAsset = asset.trackingType === "QUANTITY";
+
+  const stockItems = [
+    {
+      label: "Total Stok",
+      value: asset.quantity,
+      description: "Jumlah seluruh barang",
+      color: "text-gray-900",
+      background: "bg-gray-50",
+    },
+    {
+      label: "Stok Tersedia",
+      value: asset.availableQuantity,
+      description: "Siap digunakan atau dipinjam",
+      color: "text-green-700",
+      background: "bg-green-50",
+    },
+    {
+      label: "Sedang Dipinjam",
+      value: asset.borrowedQuantity,
+      description: "Barang yang belum dikembalikan",
+      color: "text-blue-700",
+      background: "bg-blue-50",
+    },
+    {
+      label: "Rusak",
+      value: asset.damagedQuantity,
+      description: "Barang dalam kondisi rusak",
+      color: "text-red-700",
+      background: "bg-red-50",
+    },
+    {
+      label: "Pemeliharaan",
+      value: asset.maintenanceQuantity,
+      description: "Barang dalam proses pemeliharaan",
+      color: "text-yellow-700",
+      background: "bg-yellow-50",
+    },
+    {
+      label: "Dihapus",
+      value: asset.disposedQuantity,
+      description: "Barang yang sudah dihapus dari stok",
+      color: "text-gray-600",
+      background: "bg-gray-100",
+    },
+  ];
+
   return (
     <div className="space-y-6">
-      {/* Header */}
+      {/* HEADER */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <Link
@@ -180,10 +208,9 @@ async function AssetDetailContent({
         </Link>
       </div>
 
-      {/* Informasi Utama dan Foto Barang */}
+      {/* INFORMASI UTAMA DAN FOTO BARANG */}
       <div className="rounded-xl border border-gray-200 bg-white p-6">
         <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
-          {/* Foto Barang */}
           <div className="flex h-48 w-full shrink-0 items-center justify-center overflow-hidden rounded-xl border border-gray-200 bg-gray-50 sm:w-64">
             {asset.photoUrl ? (
               <Image
@@ -204,7 +231,6 @@ async function AssetDetailContent({
             )}
           </div>
 
-          {/* Informasi Barang */}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-bold text-gray-900">
@@ -235,13 +261,78 @@ async function AssetDetailContent({
             <p className="mt-2 text-sm text-gray-500">
               Kategori: {asset.category.name} ({asset.category.code})
             </p>
+
+            <p className="mt-1 text-sm text-gray-500">
+              Tipe Pelacakan:{" "}
+              {isQuantityAsset
+                ? "Berdasarkan Jumlah"
+                : "Per Barang"}
+            </p>
           </div>
         </div>
       </div>
 
-      {/* Informasi Barang dan Perolehan */}
+      {/* INFORMASI STOK BARANG QUANTITY */}
+      {isQuantityAsset && (
+        <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+          <div className="flex items-center gap-3 border-b border-gray-200 px-5 py-4">
+            <Boxes size={20} className="text-blue-600" />
+            <div>
+              <h2 className="font-semibold text-gray-900">
+                Informasi Stok Barang
+              </h2>
+              <p className="mt-1 text-xs text-gray-500">
+                Rincian jumlah dan kondisi stok inventaris.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
+            {asset.damagedQuantity > 0 && (
+              <div className="border-t border-gray-100 p-5">
+                <RestoreDamagedStockForm
+                  assetId={asset.id}
+                  damagedQuantity={asset.damagedQuantity}
+                />
+              </div>
+            )}
+            {stockItems.map((item) => (
+              <div
+                key={item.label}
+                className={`rounded-xl border border-gray-100 p-4 ${item.background}`}
+              >
+                <p className="text-sm font-medium text-gray-600">
+                  {item.label}
+                </p>
+
+                <p
+                  className={`mt-2 text-3xl font-bold tabular-nums ${item.color}`}
+                >
+                  {item.value.toLocaleString("id-ID")}
+                  <span className="ml-1 text-sm font-medium">
+                    unit
+                  </span>
+                </p>
+
+                <p className="mt-1 text-xs text-gray-500">
+                  {item.description}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <div className="border-t border-gray-100 bg-gray-50 px-5 py-3">
+            <p className="text-xs text-gray-500">
+              Total stok merupakan keseluruhan barang, termasuk
+              barang tersedia, dipinjam, rusak, pemeliharaan, dan
+              yang sudah dihapus.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* INFORMASI BARANG DAN PEROLEHAN */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Informasi Barang */}
         <div className="rounded-xl border border-gray-200 bg-white">
           <div className="flex items-center gap-3 border-b border-gray-200 px-5 py-4">
             <Package size={19} className="text-blue-600" />
@@ -260,6 +351,12 @@ async function AssetDetailContent({
               ["Nomor Seri", asset.serialNumber],
               ["Kondisi", conditionLabels[asset.condition]],
               ["Status", statusLabels[asset.status]],
+              [
+                "Tipe Pelacakan",
+                isQuantityAsset
+                  ? "Berdasarkan Jumlah"
+                  : "Per Barang",
+              ],
             ].map(([label, value]) => (
               <div
                 key={label}
@@ -277,7 +374,6 @@ async function AssetDetailContent({
           </div>
         </div>
 
-        {/* Informasi Perolehan */}
         <div className="rounded-xl border border-gray-200 bg-white">
           <div className="flex items-center gap-3 border-b border-gray-200 px-5 py-4">
             <CalendarDays size={19} className="text-blue-600" />
@@ -335,7 +431,7 @@ async function AssetDetailContent({
         </div>
       </div>
 
-      {/* Deskripsi */}
+      {/* DESKRIPSI */}
       <div className="rounded-xl border border-gray-200 bg-white p-5">
         <h2 className="font-semibold text-gray-900">
           Deskripsi Barang
@@ -346,7 +442,7 @@ async function AssetDetailContent({
         </p>
       </div>
 
-      {/* Lokasi Saat Ini */}
+      {/* LOKASI SAAT INI */}
       <div className="rounded-xl border border-gray-200 bg-white">
         <div className="flex items-center gap-3 border-b border-gray-200 px-5 py-4">
           <MapPin size={19} className="text-blue-600" />
@@ -391,7 +487,7 @@ async function AssetDetailContent({
         </div>
       </div>
 
-      {/* Riwayat Penempatan */}
+      {/* RIWAYAT PENEMPATAN */}
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
         <div className="flex items-center gap-3 border-b border-gray-200 px-5 py-4">
           <ClipboardList size={19} className="text-blue-600" />

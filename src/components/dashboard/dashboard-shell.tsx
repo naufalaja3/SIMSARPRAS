@@ -12,10 +12,6 @@ import {
   Tags,
   Building2,
   ClipboardList,
-  Wrench,
-  ArrowLeftRight,
-  ShoppingCart,
-  Trash2,
   FileBarChart,
   Settings,
   Menu,
@@ -28,7 +24,10 @@ import {
   LucideIcon,
 } from "lucide-react";
 
-type UserRole = "ADMIN" | "SARPRAS" | "TEACHER" | "PRINCIPAL";
+type UserRole =
+  | "WAKASEK_SARPRAS"
+  | "KEPALA_LAB"
+  | "KEPALA_TU";
 
 type MenuItem = {
   label: string;
@@ -51,7 +50,7 @@ type DashboardShellProps = {
 };
 
 const navigation: Record<UserRole, MenuGroup[]> = {
-  ADMIN: [
+  WAKASEK_SARPRAS: [
     {
       title: "UTAMA",
       items: [
@@ -129,7 +128,7 @@ const navigation: Record<UserRole, MenuGroup[]> = {
     },
   ],
 
-  SARPRAS: [
+  KEPALA_LAB: [
     {
       title: "UTAMA",
       items: [
@@ -141,7 +140,7 @@ const navigation: Record<UserRole, MenuGroup[]> = {
       ],
     },
     {
-      title: "MANAJEMEN ASET",
+      title: "PENGELOLAAN LABORATORIUM",
       items: [
         {
           label: "Inventaris Aset",
@@ -149,60 +148,15 @@ const navigation: Record<UserRole, MenuGroup[]> = {
           icon: Package,
         },
         {
-          label: "Gedung",
-          href: "/dashboard/buildings",
-          icon: Building2,
-        },
-        {
-          label: "Ruangan",
-          href: "/dashboard/rooms",
-          icon: DoorOpen,
-        },
-      ],
-    },
-    {
-      title: "OPERASIONAL",
-      items: [
-        {
           label: "Peminjaman",
           href: "/dashboard/borrowings",
           icon: ClipboardList,
         },
-        {
-          label: "Pemeliharaan",
-          href: "/dashboard/maintenance",
-          icon: Wrench,
-        },
-        {
-          label: "Mutasi Barang",
-          href: "/dashboard/mutations",
-          icon: ArrowLeftRight,
-        },
-        {
-          label: "Pengadaan",
-          href: "/dashboard/procurements",
-          icon: ShoppingCart,
-        },
-        {
-          label: "Penghapusan",
-          href: "/dashboard/disposals",
-          icon: Trash2,
-        },
-      ],
-    },
-    {
-      title: "LAINNYA",
-      items: [
-        {
-          label: "Laporan",
-          href: "/dashboard/reports",
-          icon: FileBarChart,
-        },
       ],
     },
   ],
 
-  TEACHER: [
+  KEPALA_TU: [
     {
       title: "UTAMA",
       items: [
@@ -214,70 +168,17 @@ const navigation: Record<UserRole, MenuGroup[]> = {
       ],
     },
     {
-      title: "LAYANAN",
+      title: "PENGELOLAAN TATA USAHA",
       items: [
         {
-          label: "Lihat Inventaris",
+          label: "Inventaris Aset",
           href: "/dashboard/assets",
           icon: Package,
         },
         {
-          label: "Pengajuan Peminjaman",
+          label: "Peminjaman",
           href: "/dashboard/borrowings",
           icon: ClipboardList,
-        },
-        {
-          label: "Laporan Kerusakan",
-          href: "/dashboard/maintenance",
-          icon: Wrench,
-        },
-        {
-          label: "Riwayat Peminjaman",
-          href: "/dashboard/history",
-          icon: History,
-        },
-      ],
-    },
-  ],
-
-  PRINCIPAL: [
-    {
-      title: "UTAMA",
-      items: [
-        {
-          label: "Dashboard",
-          href: "/dashboard",
-          icon: LayoutDashboard,
-        },
-      ],
-    },
-    {
-      title: "MONITORING",
-      items: [
-        {
-          label: "Ringkasan Inventaris",
-          href: "/dashboard/assets",
-          icon: Package,
-        },
-        {
-          label: "Monitoring Peminjaman",
-          href: "/dashboard/borrowings",
-          icon: ClipboardList,
-        },
-        {
-          label: "Persetujuan Pengadaan",
-          href: "/dashboard/procurements",
-          icon: ShoppingCart,
-        },
-        {
-          label: "Persetujuan Penghapusan",
-          href: "/dashboard/disposals",
-          icon: Trash2,
-        },
-        {
-          label: "Laporan",
-          href: "/dashboard/reports",
-          icon: FileBarChart,
         },
       ],
     },
@@ -285,10 +186,9 @@ const navigation: Record<UserRole, MenuGroup[]> = {
 };
 
 const roleLabels: Record<UserRole, string> = {
-  ADMIN: "Administrator",
-  SARPRAS: "Petugas Sarpras",
-  TEACHER: "Guru / Staff",
-  PRINCIPAL: "Kepala Sekolah",
+  WAKASEK_SARPRAS: "Wakil Kepala Sekolah Sarpras",
+  KEPALA_LAB: "Kepala Laboratorium",
+  KEPALA_TU: "Kepala Tata Usaha",
 };
 
 function getPageTitle(pathname: string) {

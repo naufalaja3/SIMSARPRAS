@@ -1,20 +1,24 @@
 
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import {
   ClipboardList,
-  Clock,
-  Package,
-  CheckCircle,
-  Search,
-  Eye,
   Plus,
+  Search,
+  Package,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  ArrowUpRight,
 } from "lucide-react";
 
-import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
+import {
+  requireAssetUser,
+  getAssetScopeWhere,
+} from "@/src/lib/asset-access";
 
 type BorrowingsPageProps = {
   searchParams: Promise<{
@@ -23,502 +27,532 @@ type BorrowingsPageProps = {
   }>;
 };
 
-const allowedStatuses = [
-  "PENDING",
-  "APPROVED",
-  "BORROWED",
-  "RETURNED",
-  "REJECTED",
-  "CANCELLED",
-  "OVERDUE",
-] as const;
+const statusOptions = [
+  { value: "BORROWED", label: "Sedang Dipinjam" },
+  { value: "RETURNED", label: "Sudah Dikembalikan" },
+  { value: "OVERDUE", label: "Terlambat" },
+  { value: "PENDING", label: "Menunggu Persetujuan" },
+  { value: "APPROVED", label: "Disetujui" },
+  { value: "REJECTED", label: "Ditolak" },
+  { value: "CANCELLED", label: "Dibatalkan" },
+];
 
-type BorrowingStatus = (typeof allowedStatuses)[number];
+const statusStyles: Record<string, string> = {
+  BORROWED: "bg-blue-100 text-blue-700",
+  RETURNED: "bg-green-100 text-green-700",
+  OVERDUE: "bg-red-100 text-red-700",
+  PENDING: "bg-yellow-100 text-yellow-700",
+  APPROVED: "bg-indigo-100 text-indigo-700",
+  REJECTED: "bg-red-100 text-red-700",
+  CANCELLED: "bg-gray-100 text-gray-700",
+};
 
-const statusLabels: Record<BorrowingStatus, string> = {
-  PENDING: "Menunggu Persetujuan",
-  APPROVED: "Disetujui",
+const statusLabels: Record<string, string> = {
   BORROWED: "Sedang Dipinjam",
   RETURNED: "Dikembalikan",
+  OVERDUE: "Terlambat",
+  PENDING: "Menunggu Persetujuan",
+  APPROVED: "Disetujui",
   REJECTED: "Ditolak",
   CANCELLED: "Dibatalkan",
-  OVERDUE: "Terlambat",
 };
 
-const statusColors: Record<BorrowingStatus, string> = {
-  PENDING: "bg-yellow-50 text-yellow-700",
-  APPROVED: "bg-blue-50 text-blue-700",
-  BORROWED: "bg-indigo-50 text-indigo-700",
-  RETURNED: "bg-green-50 text-green-700",
-  REJECTED: "bg-red-50 text-red-700",
-  CANCELLED: "bg-gray-100 text-gray-600",
-  OVERDUE: "bg-orange-50 text-orange-700",
-};
+function formatDate(date: Date) {
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+}
+
+function formatDateTime(date: Date) {
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function getBorrowingScope(role: string) {
+  const assetScope = getAssetScopeWhere(role as Parameters<
+    typeof getAssetScopeWhere
+  >[0]);
+
+  if (Object.keys(assetScope).length === 0) {
+    return {};
+  }
+
+  return {
+    items: {
+      some: {
+        asset: {
+          is: assetScope,
+        },
+      },
+    },
+  };
+}
 
 async function BorrowingsContent({
   searchParams,
 }: BorrowingsPageProps) {
   await connection();
 
-  const session = await auth();
-
-  if (!session?.user?.id) {
-    redirect("/login");
-  }
-
-  const currentUser = await prisma.user.findUnique({
-    where: {
-      id: session.user.id,
-    },
-    select: {
-      id: true,
-      name: true,
-      role: true,
-      isActive: true,
-      deletedAt: true,
-    },
-  });
-
-  const allowedRoles = [
-    "ADMIN",
-    "SARPRAS",
-    "TEACHER",
-    "PRINCIPAL",
-  ];
-
-  if (
-    !currentUser ||
-    !allowedRoles.includes(currentUser.role) ||
-    !currentUser.isActive ||
-    currentUser.deletedAt !== null
-  ) {
-    redirect("/dashboard");
-  }
-
+  const user = await requireAssetUser();
   const params = await searchParams;
 
   const search = params.search?.trim() ?? "";
-  const requestedStatus = params.status ?? "";
-
-  const validStatus = allowedStatuses.includes(
-    requestedStatus as BorrowingStatus
+  const selectedStatus = statusOptions.some(
+    (item) => item.value === params.status,
   )
-    ? (requestedStatus as BorrowingStatus)
+    ? params.status
     : "";
 
-  // TEACHER hanya dapat melihat pengajuannya sendiri.
-  // Role lainnya dapat melihat seluruh data.
-  const baseWhere =
-    currentUser.role === "TEACHER"
-      ? {
-          borrowerId: currentUser.id,
-        }
-      : {};
+  const scopeWhere = getBorrowingScope(user.role);
+
+  const searchWhere = search
+    ? {
+        OR: [
+          {
+            borrowingCode: {
+              contains: search,
+            },
+          },
+          {
+            borrowerName: {
+              contains: search,
+            },
+          },
+          {
+            borrowerInstitution: {
+              contains: search,
+            },
+          },
+          {
+            purpose: {
+              contains: search,
+            },
+          },
+        ],
+      }
+    : {};
+
+  const statusWhere = selectedStatus
+    ? {
+        status: selectedStatus as
+          | "PENDING"
+          | "APPROVED"
+          | "BORROWED"
+          | "RETURNED"
+          | "REJECTED"
+          | "CANCELLED"
+          | "OVERDUE",
+      }
+    : {};
 
   const where = {
-    ...baseWhere,
-
-    ...(search
-      ? {
-          OR: [
-            {
-              borrowingCode: {
-                contains: search,
-              },
-            },
-            {
-              purpose: {
-                contains: search,
-              },
-            },
-            {
-              borrower: {
-                name: {
-                  contains: search,
-                },
-              },
-            },
-          ],
-        }
-      : {}),
-
-    ...(validStatus
-      ? {
-          status: validStatus,
-        }
-      : {}),
+    AND: [scopeWhere, searchWhere, statusWhere],
   };
 
   const [
     borrowings,
     totalBorrowings,
-    pendingBorrowings,
     activeBorrowings,
     returnedBorrowings,
+    overdueBorrowings,
   ] = await Promise.all([
-    prisma.borrowing.findMany({
-      where,
+    
+prisma.borrowing.findMany({
+  where,
+  include: {
+    borrower: {
+      select: {
+        id: true,
+        name: true,
+      },
+    },
+    recorder: {
+      select: {
+        id: true,
+        name: true,
+      },
+    },
+    items: {
       include: {
-        borrower: {
+        asset: {
           select: {
+            id: true,
+            assetCode: true,
             name: true,
-            username: true,
+            trackingType: true,
           },
         },
-        approver: {
-          select: {
-            name: true,
-          },
-        },
-        items: {
-          include: {
-            asset: {
-              select: {
-                name: true,
-                assetCode: true,
-              },
+      },
+    },
+  },
+  orderBy: {
+    borrowDate: "desc",
+  },
+  take: 100,
+}),
+
+
+    prisma.borrowing.count({
+      where: scopeWhere,
+    }),
+
+    prisma.borrowing.count({
+      where: {
+        AND: [
+          scopeWhere,
+          {
+            status: {
+              in: ["BORROWED", "OVERDUE"],
             },
           },
-        },
-      },
-      orderBy: {
-        borrowDate: "desc",
-      },
-    }),
-
-    prisma.borrowing.count({
-      where: baseWhere,
-    }),
-
-    prisma.borrowing.count({
-      where: {
-        ...baseWhere,
-        status: "PENDING",
+        ],
       },
     }),
 
     prisma.borrowing.count({
       where: {
-        ...baseWhere,
-        status: "BORROWED",
+        AND: [
+          scopeWhere,
+          {
+            status: "RETURNED",
+          },
+        ],
       },
     }),
 
     prisma.borrowing.count({
       where: {
-        ...baseWhere,
-        status: "RETURNED",
+        AND: [
+          scopeWhere,
+          {
+            status: "OVERDUE",
+          },
+        ],
       },
     }),
   ]);
 
-  const hasFilters = Boolean(search || validStatus);
-
-  const isTeacher = currentUser.role === "TEACHER";
-  const isPrincipal = currentUser.role === "PRINCIPAL";
-
-  const pageTitle = isTeacher
-    ? "Pengajuan Peminjaman"
-    : isPrincipal
-      ? "Monitoring Peminjaman"
-      : "Manajemen Peminjaman";
-
-  const pageDescription = isTeacher
-    ? "Lihat dan pantau pengajuan peminjaman barang milik Anda."
-    : isPrincipal
-      ? "Pantau seluruh aktivitas peminjaman barang sekolah."
-      : "Kelola pengajuan dan aktivitas peminjaman barang sekolah.";
-
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">
-            {pageTitle}
-          </h1>
+          <div className="flex items-center gap-2">
+            <div className="rounded-xl bg-blue-100 p-2.5 text-blue-700">
+              <ClipboardList size={23} />
+            </div>
 
-          <p className="mt-1 text-sm text-gray-500">
-            {pageDescription}
-          </p>
+            <div>
+              <h1 className="text-2xl font-bold text-gray-900">
+                Peminjaman Barang
+              </h1>
+              <p className="mt-1 text-sm text-gray-500">
+                Kelola transaksi peminjaman dan pengembalian barang.
+              </p>
+            </div>
+          </div>
         </div>
 
-        {isTeacher && (
-          <Link
-            href="/dashboard/borrowings/create"
-            className="inline-flex w-fit items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
-          >
-            <Plus size={18} />
-            Ajukan Peminjaman
-          </Link>
-        )}
+        <Link
+          href="/dashboard/borrowings/create"
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
+        >
+          <Plus size={18} />
+          Catat Peminjaman
+        </Link>
       </div>
 
-      {/* Statistik */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <div className="flex items-center gap-4">
-            <div className="rounded-xl bg-blue-50 p-3 text-blue-600">
-              <ClipboardList size={24} />
-            </div>
+        <StatCard
+          title="Total Transaksi"
+          value={totalBorrowings}
+          icon={<ClipboardList size={20} />}
+          color="blue"
+        />
 
-            <div>
-              <p className="text-sm text-gray-500">
-                Total Peminjaman
-              </p>
+        <StatCard
+          title="Sedang Dipinjam"
+          value={activeBorrowings}
+          icon={<Package size={20} />}
+          color="indigo"
+        />
 
-              <p className="text-2xl font-bold text-gray-900">
-                {totalBorrowings}
-              </p>
-            </div>
-          </div>
-        </div>
+        <StatCard
+          title="Sudah Dikembalikan"
+          value={returnedBorrowings}
+          icon={<CheckCircle2 size={20} />}
+          color="green"
+        />
 
-        <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <div className="flex items-center gap-4">
-            <div className="rounded-xl bg-yellow-50 p-3 text-yellow-600">
-              <Clock size={24} />
-            </div>
-
-            <div>
-              <p className="text-sm text-gray-500">
-                Menunggu Persetujuan
-              </p>
-
-              <p className="text-2xl font-bold text-yellow-600">
-                {pendingBorrowings}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <div className="flex items-center gap-4">
-            <div className="rounded-xl bg-indigo-50 p-3 text-indigo-600">
-              <Package size={24} />
-            </div>
-
-            <div>
-              <p className="text-sm text-gray-500">
-                Sedang Dipinjam
-              </p>
-
-              <p className="text-2xl font-bold text-indigo-600">
-                {activeBorrowings}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <div className="flex items-center gap-4">
-            <div className="rounded-xl bg-green-50 p-3 text-green-600">
-              <CheckCircle size={24} />
-            </div>
-
-            <div>
-              <p className="text-sm text-gray-500">
-                Sudah Dikembalikan
-              </p>
-
-              <p className="text-2xl font-bold text-green-600">
-                {returnedBorrowings}
-              </p>
-            </div>
-          </div>
-        </div>
+        <StatCard
+          title="Terlambat"
+          value={overdueBorrowings}
+          icon={<AlertTriangle size={20} />}
+          color="red"
+        />
       </div>
 
-      {/* Daftar Peminjaman */}
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-        <div className="border-b border-gray-200 px-5 py-4">
-          <h2 className="font-semibold text-gray-900">
-            Daftar Peminjaman
-          </h2>
+      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <div className="border-b border-gray-200 p-4">
+          <form
+            method="GET"
+            className="flex flex-col gap-3 md:flex-row"
+          >
+            <div className="relative flex-1">
+              <Search
+                size={18}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+              />
 
-          <p className="mt-1 text-sm text-gray-500">
-            Data pengajuan dan aktivitas peminjaman barang.
-          </p>
+              <input
+                type="text"
+                name="search"
+                defaultValue={search}
+                placeholder="Cari kode, nama peminjam, instansi, atau keperluan..."
+                className="w-full rounded-lg border border-gray-300 py-2.5 pl-10 pr-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
 
-          {/* Pencarian dan Filter */}
-          <div className="mt-5 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-            <form
-              action="/dashboard/borrowings"
-              method="GET"
-              className="flex flex-col gap-3 sm:flex-row"
+            <select
+              name="status"
+              defaultValue={selectedStatus}
+              className="rounded-lg border border-gray-300 px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
             >
-              <div className="min-w-0 flex-1">
-                <div className="relative">
-                  <Search
-                    size={18}
-                    className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"
-                  />
+              <option value="">Semua Status</option>
 
-                  <input
-                    type="text"
-                    name="search"
-                    defaultValue={search}
-                    placeholder="Cari kode, nama peminjam, atau keperluan..."
-                    className="h-[48px] w-full rounded-xl border border-gray-300 bg-white pl-11 pr-4 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                  />
-                </div>
-              </div>
+              {statusOptions.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
 
-              <div className="w-full sm:w-[220px]">
-                <select
-                  name="status"
-                  defaultValue={validStatus}
-                  aria-label="Filter status peminjaman"
-                  className="h-[48px] w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                >
-                  <option value="">Semua Status</option>
+            <button
+              type="submit"
+              className="rounded-lg bg-gray-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-gray-800"
+            >
+              Cari
+            </button>
 
-                  {allowedStatuses.map((status) => (
-                    <option key={status} value={status}>
-                      {statusLabels[status]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <button
-                type="submit"
-                className="h-[48px] rounded-xl bg-blue-600 px-6 text-sm font-semibold text-white transition hover:bg-blue-700"
-              >
-                Cari
-              </button>
-
+            {(search || selectedStatus) && (
               <Link
                 href="/dashboard/borrowings"
-                className="flex h-[48px] items-center justify-center rounded-xl border border-gray-300 px-5 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
+                className="inline-flex items-center justify-center rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50"
               >
                 Reset
               </Link>
-            </form>
+            )}
+          </form>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 px-4 py-3">
+          <div>
+            <h2 className="font-semibold text-gray-900">
+              Riwayat Peminjaman
+            </h2>
+            <p className="mt-1 text-xs text-gray-500">
+              Menampilkan maksimal 100 transaksi terbaru.
+            </p>
           </div>
 
-          {hasFilters && (
-            <div className="mt-4 rounded-lg bg-blue-50 px-4 py-3 text-sm text-blue-800">
-              Menampilkan{" "}
-              <strong>{borrowings.length}</strong> data dari{" "}
-              <strong>{totalBorrowings}</strong> total peminjaman.
-            </div>
-          )}
+          <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-600">
+            {borrowings.length} transaksi
+          </span>
         </div>
 
-        {/* Tabel */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-center text-sm">
-            <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-              <tr>
-                <th className="px-5 py-4">No.</th>
-                <th className="px-5 py-4">Kode Peminjaman</th>
-                <th className="px-5 py-4">Peminjam</th>
-                <th className="px-5 py-4">Keperluan</th>
-                <th className="px-5 py-4">Jumlah Barang</th>
-                <th className="px-5 py-4">Tanggal Pinjam</th>
-                <th className="px-5 py-4">Batas Kembali</th>
-                <th className="px-5 py-4">Status</th>
-                <th className="px-5 py-4">Aksi</th>
-              </tr>
-            </thead>
+        {borrowings.length === 0 ? (
+          <div className="px-4 py-16 text-center">
+            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 text-gray-400">
+              <ClipboardList size={26} />
+            </div>
 
-            <tbody className="divide-y divide-gray-100">
-              {borrowings.length === 0 ? (
+            <h3 className="font-semibold text-gray-900">
+              Belum Ada Transaksi
+            </h3>
+
+            <p className="mt-1 text-sm text-gray-500">
+              {search || selectedStatus
+                ? "Tidak ada transaksi yang sesuai dengan pencarian."
+                : "Belum ada transaksi peminjaman barang yang tercatat."}
+            </p>
+
+            {!search && !selectedStatus && (
+              <Link
+                href="/dashboard/borrowings/create"
+                className="mt-4 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
+              >
+                <Plus size={17} />
+                Catat Peminjaman
+              </Link>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[900px] text-left text-sm">
+              <thead className="bg-gray-50 text-xs uppercase text-gray-500">
                 <tr>
-                  <td
-                    colSpan={9}
-                    className="px-5 py-12 text-center text-gray-500"
-                  >
-                    {hasFilters
-                      ? "Tidak ada peminjaman yang sesuai dengan pencarian atau filter."
-                      : "Belum ada data peminjaman."}
-                  </td>
+                  <th className="px-4 py-3 font-semibold">
+                    Kode Transaksi
+                  </th>
+                  <th className="px-4 py-3 font-semibold">
+                    Peminjam
+                  </th>
+                  <th className="px-4 py-3 font-semibold">
+                    Barang
+                  </th>
+                  <th className="px-4 py-3 font-semibold">
+                    Tanggal Pinjam
+                  </th>
+                  <th className="px-4 py-3 font-semibold">
+                    Batas Pengembalian
+                  </th>
+                  <th className="px-4 py-3 font-semibold">
+                    Dicatat Oleh
+                  </th>
+                  <th className="px-4 py-3 font-semibold">
+                    Status
+                  </th>
+                  <th className="px-4 py-3 text-right font-semibold">
+                    Detail
+                  </th>
                 </tr>
-              ) : (
-                borrowings.map((borrowing, index) => (
-                  <tr
-                    key={borrowing.id}
-                    className="transition hover:bg-gray-50"
-                  >
-                    <td className="px-5 py-4 text-gray-500">
-                      {index + 1}
-                    </td>
+              </thead>
 
-                    <td className="px-5 py-4">
-                      <span className="rounded-md bg-blue-50 px-2.5 py-1 font-mono text-xs font-semibold text-blue-700">
-                        {borrowing.borrowingCode}
-                      </span>
-                    </td>
+              <tbody className="divide-y divide-gray-100">
+                {borrowings.map((borrowing) => {
+                  const totalQuantity = borrowing.items.reduce(
+                    (total, item) => total + item.quantity,
+                    0,
+                  );
 
-                    <td className="px-5 py-4 font-medium text-gray-900">
-                      {borrowing.borrower.name}
+                  const returnedQuantity = borrowing.items.reduce(
+                    (total, item) =>
+                      total + item.returnedQuantity,
+                    0,
+                  );
 
-                      <p className="mt-1 text-xs text-gray-500">
-                        @{borrowing.borrower.username}
-                      </p>
-                    </td>
+                  return (
+                    <tr
+                      key={borrowing.id}
+                      className="transition hover:bg-gray-50"
+                    >
+                      <td className="px-4 py-4">
+                        <p className="font-semibold text-gray-900">
+                          {borrowing.borrowingCode}
+                        </p>
 
-                    <td className="max-w-[220px] px-5 py-4 text-gray-700">
-                      <p className="line-clamp-2">
-                        {borrowing.purpose}
-                      </p>
-                    </td>
+                        <p className="mt-1 text-xs text-gray-500">
+                          {formatDateTime(borrowing.borrowDate)}
+                        </p>
+                      </td>
 
-                    <td className="px-5 py-4 text-gray-700">
-                      {borrowing.items.length} barang
-                    </td>
+                      <td className="px-4 py-4">
+                        <p className="font-medium text-gray-900">
+                          {borrowing.borrowerName ||
+                            borrowing.borrower?.name ||
+                            "-"}
+                        </p>
 
-                    <td className="whitespace-nowrap px-5 py-4 text-gray-600">
-                      {borrowing.borrowDate.toLocaleDateString(
-                        "id-ID",
-                        {
-                          day: "2-digit",
-                          month: "short",
-                          year: "numeric",
-                        }
-                      )}
-                    </td>
+                        {borrowing.borrowerInstitution && (
+                          <p className="mt-1 text-xs text-gray-500">
+                            {borrowing.borrowerInstitution}
+                          </p>
+                        )}
+                      </td>
 
-                    <td className="whitespace-nowrap px-5 py-4 text-gray-600">
-                      {borrowing.expectedReturnDate.toLocaleDateString(
-                        "id-ID",
-                        {
-                          day: "2-digit",
-                          month: "short",
-                          year: "numeric",
-                        }
-                      )}
-                    </td>
+                      <td className="px-4 py-4">
+                        <p className="font-medium text-gray-900">
+                          {borrowing.items.length} jenis barang
+                        </p>
 
-                    <td className="px-5 py-4">
-                      <span
-                        className={`inline-flex items-center justify-center rounded-full px-3 py-1 text-xs font-semibold ${
-                          statusColors[borrowing.status]
-                        }`}
-                      >
-                        {statusLabels[borrowing.status]}
-                      </span>
-                    </td>
+                        <p className="mt-1 text-xs text-gray-500">
+                          {returnedQuantity} dari {totalQuantity} unit
+                          dikembalikan
+                        </p>
+                      </td>
 
-                    <td className="px-5 py-4">
-                      <div className="flex items-center justify-center">
+                      <td className="px-4 py-4 text-gray-700">
+                        {formatDate(borrowing.borrowDate)}
+                      </td>
+
+                      <td className="px-4 py-4 text-gray-700">
+                        {formatDate(borrowing.expectedReturnDate)}
+                      </td>
+
+                      <td className="px-4 py-4 text-gray-700">
+                        {borrowing.recorder?.name ?? "-"}
+                      </td>
+
+                      <td className="px-4 py-4">
+                        <span
+                          className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${
+                            statusStyles[borrowing.status] ??
+                            "bg-gray-100 text-gray-700"
+                          }`}
+                        >
+                          {statusLabels[borrowing.status] ??
+                            borrowing.status}
+                        </span>
+                      </td>
+
+                      <td className="px-4 py-4 text-right">
                         <Link
                           href={`/dashboard/borrowings/${borrowing.id}`}
-                          className="inline-flex items-center gap-2 rounded-lg bg-gray-100 px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-200"
+                          className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
                         >
-                          <Eye size={14} />
-                          Detail
+                          Lihat
+                          <ArrowUpRight size={14} />
                         </Link>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function StatCard({
+  title,
+  value,
+  icon,
+  color,
+}: {
+  title: string;
+  value: number;
+  icon: React.ReactNode;
+  color: "blue" | "indigo" | "green" | "red";
+}) {
+  const colors = {
+    blue: "bg-blue-50 text-blue-600",
+    indigo: "bg-indigo-50 text-indigo-600",
+    green: "bg-green-50 text-green-600",
+    red: "bg-red-50 text-red-600",
+  };
+
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-medium text-gray-500">{title}</p>
+
+        <div className={`rounded-lg p-2 ${colors[color]}`}>
+          {icon}
         </div>
       </div>
+
+      <p className="mt-3 text-2xl font-bold text-gray-900">
+        {value.toLocaleString("id-ID")}
+      </p>
     </div>
   );
 }
@@ -527,12 +561,12 @@ export default function BorrowingsPage(props: BorrowingsPageProps) {
   return (
     <Suspense
       fallback={
-        <div className="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-500">
+        <div className="rounded-xl border border-gray-200 bg-white p-8 text-center text-sm text-gray-500">
           Memuat data peminjaman...
         </div>
       }
     >
-      <BorrowingsContent searchParams={props.searchParams} />
+      <BorrowingsContent {...props} />
     </Suspense>
   );
 }

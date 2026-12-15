@@ -2,10 +2,9 @@
 import type { DefaultSession } from "next-auth";
 
 type UserRole =
-  | "ADMIN"
-  | "SARPRAS"
-  | "TEACHER"
-  | "PRINCIPAL";
+  | "WAKASEK_SARPRAS"
+  | "KEPALA_LAB"
+  | "KEPALA_TU";
 
 declare module "next-auth" {
   interface Session {

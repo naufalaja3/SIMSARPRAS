@@ -12,12 +12,32 @@ datasource db {
 // ==========================================
 
 enum UserRole {
+  WAKASEK_SARPRAS
+  KEPALA_LAB
+  KEPALA_TU
+
+  // Role lama dipertahankan untuk migrasi data historis.
   ADMIN
   SARPRAS
   TEACHER
   PRINCIPAL
 
   @@map("user_role")
+}
+
+enum ManagementUnit {
+  UMUM
+  LABORATORIUM
+  TU
+
+  @@map("management_unit")
+}
+
+enum AssetTrackingType {
+  INDIVIDUAL
+  QUANTITY
+
+  @@map("asset_tracking_type")
 }
 
 enum RoomStatus {
@@ -115,7 +135,7 @@ model User {
   username     String    @unique @db.VarChar(50)
   email        String    @unique @db.VarChar(150)
   passwordHash String    @map("password_hash") @db.VarChar(255)
-  role         UserRole  @default(TEACHER)
+  role         UserRole  @default(WAKASEK_SARPRAS)
   isActive     Boolean   @default(true) @map("is_active")
   deletedAt    DateTime? @map("deleted_at") @db.DateTime(3)
   createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(3)
@@ -133,6 +153,7 @@ model User {
   // Relasi peminjaman
   borrowings         Borrowing[] @relation("Borrower")
   approvedBorrowings Borrowing[] @relation("BorrowingApprover")
+  recordedBorrowings Borrowing[] @relation("BorrowingRecorder")
 
   // Relasi pemeliharaan
   maintenanceReports   MaintenanceReport[]  @relation("MaintenanceReporter")
@@ -150,7 +171,7 @@ model User {
   requestedDisposals Disposal[] @relation("DisposalRequester")
   approvedDisposals  Disposal[] @relation("DisposalApprover")
 
-  // Relasi notifikasi dan audit
+  // Notifikasi dan audit
   notifications Notification[]
   auditLogs     AuditLog[]
 
@@ -193,13 +214,14 @@ model Building {
 // ==========================================
 
 model Room {
-  id                String     @id @default(uuid()) @db.Char(36)
-  buildingId        String     @map("building_id") @db.Char(36)
-  responsibleUserId String?    @map("responsible_user_id") @db.Char(36)
-  name              String     @db.VarChar(150)
-  code              String     @unique @db.VarChar(30)
-  floor             Int        @default(1)
-  status            RoomStatus @default(ACTIVE)
+  id                String         @id @default(uuid()) @db.Char(36)
+  buildingId        String         @map("building_id") @db.Char(36)
+  responsibleUserId String?        @map("responsible_user_id") @db.Char(36)
+  name              String         @db.VarChar(150)
+  code              String         @unique @db.VarChar(30)
+  floor             Int            @default(1)
+  status            RoomStatus     @default(ACTIVE)
+  managementUnit    ManagementUnit @default(UMUM) @map("management_unit")
 
   building        Building @relation(fields: [buildingId], references: [id], onDelete: Restrict)
   responsibleUser User?    @relation("RoomResponsible", fields: [responsibleUserId], references: [id], onDelete: SetNull)
@@ -210,6 +232,7 @@ model Room {
 
   @@index([buildingId])
   @@index([responsibleUserId])
+  @@index([managementUnit])
   @@map("rooms")
 }
 
@@ -218,23 +241,37 @@ model Room {
 // ==========================================
 
 model Asset {
-  id                String         @id @default(uuid()) @db.Char(36)
-  categoryId        String         @map("category_id") @db.Char(36)
-  createdBy         String         @map("created_by") @db.Char(36)
-  assetCode         String         @unique @map("asset_code") @db.VarChar(50)
-  name              String         @db.VarChar(150)
-  brand             String?        @db.VarChar(100)
-  model             String?        @db.VarChar(100)
-  serialNumber      String?        @map("serial_number") @db.VarChar(100)
-  acquisitionDate   DateTime?      @map("acquisition_date") @db.Date
-  acquisitionSource String?        @map("acquisition_source") @db.VarChar(150)
-  acquisitionCost   Decimal?       @map("acquisition_cost") @db.Decimal(15, 2)
-  condition         AssetCondition @default(GOOD)
-  status            AssetStatus    @default(AVAILABLE)
-  photoUrl          String?        @map("photo_url") @db.VarChar(500)
-  description       String?        @db.Text
-  createdAt         DateTime       @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt         DateTime       @updatedAt @map("updated_at") @db.DateTime(3)
+  id           String            @id @default(uuid()) @db.Char(36)
+  categoryId   String            @map("category_id") @db.Char(36)
+  createdBy    String            @map("created_by") @db.Char(36)
+  assetCode    String            @unique @map("asset_code") @db.VarChar(50)
+  name         String            @db.VarChar(150)
+  trackingType AssetTrackingType @default(INDIVIDUAL) @map("tracking_type")
+
+  // Informasi barang
+  brand             String?   @db.VarChar(100)
+  model             String?   @db.VarChar(100)
+  serialNumber      String?   @map("serial_number") @db.VarChar(100)
+  acquisitionDate   DateTime? @map("acquisition_date") @db.Date
+  acquisitionSource String?   @map("acquisition_source") @db.VarChar(150)
+  acquisitionCost   Decimal?  @map("acquisition_cost") @db.Decimal(15, 2)
+
+  // Pengelolaan jumlah dan stok
+  quantity            Int @default(1)
+  availableQuantity   Int @default(1) @map("available_quantity")
+  borrowedQuantity    Int @default(0) @map("borrowed_quantity")
+  damagedQuantity     Int @default(0) @map("damaged_quantity")
+  maintenanceQuantity Int @default(0) @map("maintenance_quantity")
+  disposedQuantity    Int @default(0) @map("disposed_quantity")
+
+  // Kondisi dan status untuk inventaris individual
+  condition AssetCondition @default(GOOD)
+  status    AssetStatus    @default(AVAILABLE)
+
+  photoUrl    String?  @map("photo_url") @db.VarChar(500)
+  description String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
   category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   creator  User     @relation("AssetCreator", fields: [createdBy], references: [id], onDelete: Restrict)
@@ -249,6 +286,7 @@ model Asset {
   @@index([createdBy])
   @@index([status])
   @@index([condition])
+  @@index([trackingType])
   @@map("assets")
 }
 
@@ -281,9 +319,22 @@ model AssetPlacement {
 // ==========================================
 
 model Borrowing {
-  id                 String          @id @default(uuid()) @db.Char(36)
-  borrowerId         String          @map("borrower_id") @db.Char(36)
-  approvedBy         String?         @map("approved_by") @db.Char(36)
+  id String @id @default(uuid()) @db.Char(36)
+
+  // Relasi peminjam lama untuk mempertahankan histori
+  borrowerId String? @map("borrower_id") @db.Char(36)
+
+  // Petugas penyetuju transaksi lama
+  approvedBy String? @map("approved_by") @db.Char(36)
+
+  // Petugas yang mencatat transaksi baru
+  recordedBy String? @map("recorded_by") @db.Char(36)
+
+  // Identitas peminjam baru
+  borrowerName        String  @default("") @map("borrower_name") @db.VarChar(150)
+  borrowerDetails     String? @map("borrower_details") @db.Text
+  borrowerInstitution String? @map("borrower_institution") @db.VarChar(150)
+
   borrowingCode      String          @unique @map("borrowing_code") @db.VarChar(50)
   purpose            String          @db.Text
   borrowDate         DateTime        @map("borrow_date") @db.DateTime(3)
@@ -293,13 +344,17 @@ model Borrowing {
   notes              String?         @db.Text
   rejectionReason    String?         @map("rejection_reason") @db.Text
 
-  borrower User  @relation("Borrower", fields: [borrowerId], references: [id], onDelete: Restrict)
+  borrower User? @relation("Borrower", fields: [borrowerId], references: [id], onDelete: Restrict)
+
   approver User? @relation("BorrowingApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
+
+  recorder User? @relation("BorrowingRecorder", fields: [recordedBy], references: [id], onDelete: Restrict)
 
   items BorrowingItem[]
 
   @@index([borrowerId])
   @@index([approvedBy])
+  @@index([recordedBy])
   @@index([status])
   @@index([expectedReturnDate])
   @@map("borrowings")
@@ -310,13 +365,26 @@ model Borrowing {
 // ==========================================
 
 model BorrowingItem {
-  id              String          @id @default(uuid()) @db.Char(36)
-  borrowingId     String          @map("borrowing_id") @db.Char(36)
-  assetId         String          @map("asset_id") @db.Char(36)
+  id          String @id @default(uuid()) @db.Char(36)
+  borrowingId String @map("borrowing_id") @db.Char(36)
+  assetId     String @map("asset_id") @db.Char(36)
+
+  // Jumlah barang dipinjam
+  quantity Int @default(1)
+
+  // Jumlah barang dikembalikan
+  returnedQuantity Int @default(0) @map("returned_quantity")
+
+  // Rincian kondisi barang yang dikembalikan
+  returnedDamagedQuantity Int @default(0) @map("returned_damaged_quantity")
+
+  returnedMaintenanceQuantity Int @default(0) @map("returned_maintenance_quantity")
+
   conditionBefore AssetCondition  @map("condition_before")
   conditionAfter  AssetCondition? @map("condition_after")
-  returnedAt      DateTime?       @map("returned_at") @db.DateTime(3)
-  notes           String?         @db.Text
+
+  returnedAt DateTime? @map("returned_at") @db.DateTime(3)
+  notes      String?   @db.Text
 
   borrowing Borrowing @relation(fields: [borrowingId], references: [id], onDelete: Restrict)
   asset     Asset     @relation(fields: [assetId], references: [id], onDelete: Restrict)

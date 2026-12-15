@@ -4,14 +4,16 @@ import Credentials from "next-auth/providers/credentials";
 import { compare } from "bcryptjs";
 import { prisma } from "./lib/prisma";
 
-type UserRole = "ADMIN" | "SARPRAS" | "TEACHER" | "PRINCIPAL";
+type UserRole =
+  | "WAKASEK_SARPRAS"
+  | "KEPALA_LAB"
+  | "KEPALA_TU";
 
 function isUserRole(value: unknown): value is UserRole {
   return (
-    value === "ADMIN" ||
-    value === "SARPRAS" ||
-    value === "TEACHER" ||
-    value === "PRINCIPAL"
+    value === "WAKASEK_SARPRAS" ||
+    value === "KEPALA_LAB" ||
+    value === "KEPALA_TU"
   );
 }
 
@@ -54,7 +56,17 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           },
         });
 
-        if (!user || !user.isActive || user.deletedAt !== null) {
+        // Tolak akun yang tidak tersedia atau dinonaktifkan.
+        if (
+          !user ||
+          !user.isActive ||
+          user.deletedAt !== null
+        ) {
+          return null;
+        }
+
+        // Hanya tiga role baru yang boleh login.
+        if (!isUserRole(user.role)) {
           return null;
         }
 
@@ -88,16 +100,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
 
     async session({ session, token }) {
-  if (
-    session.user &&
-    typeof token.id === "string" &&
-    isUserRole(token.role)
-    ) {
+      if (
+        session.user &&
+        typeof token.id === "string" &&
+        isUserRole(token.role)
+      ) {
         session.user.id = token.id;
         session.user.role = token.role;
-    }
+      }
 
-    return session;
+      return session;
     },
   },
 

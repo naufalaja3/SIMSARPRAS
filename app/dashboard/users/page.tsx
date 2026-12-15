@@ -15,7 +15,7 @@ async function UserList() {
   const session = await auth();
 
   // Hanya ADMIN yang boleh mengakses halaman ini
-  if (!session?.user || session.user.role !== "ADMIN") {
+  if (!session?.user || session.user.role !== "WAKASEK_SARPRAS") {
     redirect("/dashboard");
   }
 

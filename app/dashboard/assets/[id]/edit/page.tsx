@@ -1,13 +1,18 @@
 
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { redirect, notFound } from "next/navigation";
+import { notFound } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowLeft, Save } from "lucide-react";
 
-import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
+import {
+  requireAssetUser,
+  requireAssetOwnership,
+  getManagedUnit,
+} from "@/src/lib/asset-access";
+
 import { updateAsset } from "./actions";
 import AssetLocationInput from "../../create/asset-location-input";
 
@@ -26,36 +31,14 @@ async function EditAssetContent({
 }: EditAssetPageProps) {
   await connection();
 
-  const session = await auth();
-
-  if (!session?.user?.id) {
-    redirect("/login");
-  }
-
-  const currentUser = await prisma.user.findUnique({
-    where: {
-      id: session.user.id,
-    },
-    select: {
-      role: true,
-      isActive: true,
-      deletedAt: true,
-    },
-  });
-
-  const allowedRoles = ["ADMIN", "SARPRAS"];
-
-  if (
-    !currentUser ||
-    !allowedRoles.includes(currentUser.role) ||
-    !currentUser.isActive ||
-    currentUser.deletedAt !== null
-  ) {
-    redirect("/dashboard");
-  }
+  const user = await requireAssetUser();
+  const managedUnit = getManagedUnit(user.role);
+  const isUnitManager = managedUnit !== null;
 
   const { id } = await params;
   const query = await searchParams;
+
+  await requireAssetOwnership(id, user.role);
 
   const asset = await prisma.asset.findUnique({
     where: { id },
@@ -77,6 +60,7 @@ async function EditAssetContent({
           name: true,
           code: true,
           buildingId: true,
+          managementUnit: true,
         },
       },
     },
@@ -84,6 +68,18 @@ async function EditAssetContent({
       startDate: "desc",
     },
   });
+
+  const roomWhere = {
+    OR: [
+      { status: "ACTIVE" as const },
+      ...(currentPlacement
+        ? [{ id: currentPlacement.roomId }]
+        : []),
+    ],
+    ...(managedUnit
+      ? { managementUnit: managedUnit }
+      : {}),
+  };
 
   const [categories, buildings, rooms] = await Promise.all([
     prisma.category.findMany({
@@ -96,6 +92,11 @@ async function EditAssetContent({
     }),
 
     prisma.building.findMany({
+      where: {
+        rooms: {
+          some: roomWhere,
+        },
+      },
       orderBy: { name: "asc" },
       select: {
         id: true,
@@ -105,19 +106,8 @@ async function EditAssetContent({
     }),
 
     prisma.room.findMany({
-      where: currentPlacement
-        ? {
-            OR: [
-              { status: "ACTIVE" },
-              { id: currentPlacement.roomId },
-            ],
-          }
-        : {
-            status: "ACTIVE",
-          },
-      orderBy: {
-        name: "asc",
-      },
+      where: roomWhere,
+      orderBy: { name: "asc" },
       select: {
         id: true,
         name: true,
@@ -134,7 +124,10 @@ async function EditAssetContent({
     photo:
       "Foto tidak valid. Gunakan JPG, PNG, atau WEBP dengan ukuran maksimal 2 MB.",
     notfound: "Data barang tidak ditemukan.",
-    location: "Gedung atau ruangan yang dipilih tidak valid atau sudah tidak aktif.",
+    location:
+      "Gedung atau ruangan yang dipilih tidak valid atau tidak termasuk unit pengelolaan Anda.",
+    stock:
+      "Perubahan stok tidak valid. Total stok tidak boleh lebih kecil dari jumlah barang yang sedang dipinjam, rusak, dalam pemeliharaan, atau dihapus.",
   };
 
   const errorMessage = query.error
@@ -146,6 +139,12 @@ async function EditAssetContent({
 
   const labelClass =
     "mb-2 block text-sm font-semibold text-gray-900";
+
+  const unitLabels: Record<string, string> = {
+    UMUM: "Umum / Ruang Kelas",
+    LABORATORIUM: "Laboratorium",
+    TU: "Tata Usaha",
+  };
 
   return (
     <div className="space-y-6">
@@ -167,6 +166,24 @@ async function EditAssetContent({
         </p>
       </div>
 
+      <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
+        <p className="text-sm font-semibold text-blue-900">
+          Unit Pengelolaan
+        </p>
+
+        <p className="mt-1 text-sm text-blue-800">
+          {managedUnit
+            ? unitLabels[managedUnit]
+            : "Seluruh unit pengelolaan"}
+        </p>
+
+        <p className="mt-1 text-xs text-blue-700">
+          {managedUnit
+            ? "Anda hanya dapat mengelola aset dan lokasi dalam unit tersebut."
+            : "Anda memiliki kewenangan mengelola aset di seluruh unit."}
+        </p>
+      </div>
+
       {errorMessage && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {errorMessage}
@@ -176,7 +193,7 @@ async function EditAssetContent({
       <form action={updateAsset} className="space-y-6">
         <input type="hidden" name="id" value={asset.id} />
 
-        {/* Informasi Barang */}
+        {/* INFORMASI BARANG */}
         <div className="rounded-xl border border-gray-200 bg-white p-6">
           <h2 className="mb-5 font-semibold text-gray-900">
             Informasi Barang
@@ -187,6 +204,7 @@ async function EditAssetContent({
               <label htmlFor="assetCode" className={labelClass}>
                 Kode Barang <span className="text-red-600">*</span>
               </label>
+
               <input
                 id="assetCode"
                 name="assetCode"
@@ -202,6 +220,7 @@ async function EditAssetContent({
               <label htmlFor="name" className={labelClass}>
                 Nama Barang <span className="text-red-600">*</span>
               </label>
+
               <input
                 id="name"
                 name="name"
@@ -217,6 +236,7 @@ async function EditAssetContent({
               <label htmlFor="categoryId" className={labelClass}>
                 Kategori <span className="text-red-600">*</span>
               </label>
+
               <select
                 id="categoryId"
                 name="categoryId"
@@ -236,6 +256,7 @@ async function EditAssetContent({
               <label htmlFor="brand" className={labelClass}>
                 Merek
               </label>
+
               <input
                 id="brand"
                 name="brand"
@@ -250,6 +271,7 @@ async function EditAssetContent({
               <label htmlFor="model" className={labelClass}>
                 Model / Tipe
               </label>
+
               <input
                 id="model"
                 name="model"
@@ -264,6 +286,7 @@ async function EditAssetContent({
               <label htmlFor="serialNumber" className={labelClass}>
                 Nomor Seri
               </label>
+
               <input
                 id="serialNumber"
                 name="serialNumber"
@@ -276,20 +299,129 @@ async function EditAssetContent({
           </div>
         </div>
 
-        {/* Lokasi Barang */}
+        {/* PENGELOLAAN STOK */}
+        <div className="rounded-xl border border-gray-200 bg-white p-6">
+          <h2 className="mb-2 font-semibold text-gray-900">
+            Pengelolaan Stok
+          </h2>
+
+          <p className="mb-5 text-sm text-gray-500">
+            Pengaturan stok tersedia untuk barang yang menggunakan
+            pelacakan berdasarkan jumlah.
+          </p>
+
+          <div className="mb-5 rounded-lg border border-gray-200 bg-gray-50 p-4">
+            <p className="text-sm font-medium text-gray-700">
+              Jenis Pelacakan
+            </p>
+
+            <p className="mt-1 text-sm font-semibold text-gray-900">
+              {asset.trackingType === "QUANTITY"
+                ? "Quantity (Berdasarkan Jumlah)"
+                : "Individual (Satu per Satu)"}
+            </p>
+          </div>
+
+          {asset.trackingType === "QUANTITY" ? (
+            <>
+              <div className="mb-5">
+                <label htmlFor="quantity" className={labelClass}>
+                  Total Stok Barang{" "}
+                  <span className="text-red-600">*</span>
+                </label>
+
+                <input
+                  id="quantity"
+                  name="quantity"
+                  type="number"
+                  min="1"
+                  max="100000"
+                  step="1"
+                  required
+                  defaultValue={asset.quantity}
+                  className={inputClass}
+                />
+
+                <p className="mt-2 text-xs text-gray-500">
+                  Penambahan stok akan masuk ke stok tersedia.
+                  Pengurangan hanya dapat dilakukan dari stok tersedia.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+                {[
+                  {
+                    label: "Tersedia",
+                    value: asset.availableQuantity,
+                  },
+                  {
+                    label: "Dipinjam",
+                    value: asset.borrowedQuantity,
+                  },
+                  {
+                    label: "Rusak",
+                    value: asset.damagedQuantity,
+                  },
+                  {
+                    label: "Pemeliharaan",
+                    value: asset.maintenanceQuantity,
+                  },
+                  {
+                    label: "Dihapus",
+                    value: asset.disposedQuantity,
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="rounded-lg border border-gray-200 p-3"
+                  >
+                    <p className="text-xs text-gray-500">
+                      {item.label}
+                    </p>
+
+                    <p className="mt-1 text-xl font-bold text-gray-900">
+                      {item.value}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3">
+                <p className="text-sm text-blue-900">
+                  Total stok saat ini:{" "}
+                  <strong>{asset.quantity} unit</strong>
+                </p>
+              </div>
+            </>
+          ) : (
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
+              <p className="text-sm font-medium text-gray-900">
+                Pelacakan individual
+              </p>
+
+              <p className="mt-1 text-sm text-gray-600">
+                Barang ini dikelola satu per satu. Jumlah stok tidak
+                dapat diubah melalui kolom total stok.
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* LOKASI BARANG */}
         <div className="rounded-xl border border-gray-200 bg-white p-6">
           <h2 className="mb-2 font-semibold text-gray-900">
             Lokasi Barang
           </h2>
 
           <p className="mb-5 text-sm text-gray-500">
-            Pilih gedung dan ruangan tempat barang inventaris berada.
-            Kosongkan gedung jika barang belum memiliki lokasi.
+            {isUnitManager
+              ? "Pilih ruangan dalam unit pengelolaan Anda. Lokasi wajib diisi."
+              : "Pilih gedung dan ruangan tempat barang inventaris berada. Kosongkan jika barang belum memiliki lokasi."}
           </p>
 
           {buildings.length === 0 ? (
             <p className="text-sm text-amber-600">
-              Belum ada gedung. Silakan tambahkan gedung terlebih dahulu.
+              Belum ada gedung atau ruangan yang tersedia untuk unit pengelolaan ini.
             </p>
           ) : (
             <AssetLocationInput
@@ -299,11 +431,12 @@ async function EditAssetContent({
                 currentPlacement?.room.buildingId ?? ""
               }
               initialRoomId={currentPlacement?.roomId ?? ""}
+              required={isUnitManager}
             />
           )}
         </div>
 
-        {/* Foto Barang */}
+        {/* FOTO BARANG */}
         <div className="rounded-xl border border-gray-200 bg-white p-6">
           <h2 className="mb-5 font-semibold text-gray-900">
             Foto Barang
@@ -349,7 +482,7 @@ async function EditAssetContent({
           </p>
         </div>
 
-        {/* Informasi Perolehan */}
+        {/* INFORMASI PEROLEHAN */}
         <div className="rounded-xl border border-gray-200 bg-white p-6">
           <h2 className="mb-5 font-semibold text-gray-900">
             Informasi Perolehan
@@ -360,6 +493,7 @@ async function EditAssetContent({
               <label htmlFor="acquisitionDate" className={labelClass}>
                 Tanggal Perolehan
               </label>
+
               <input
                 id="acquisitionDate"
                 name="acquisitionDate"
@@ -379,6 +513,7 @@ async function EditAssetContent({
               <label htmlFor="acquisitionSource" className={labelClass}>
                 Sumber Perolehan
               </label>
+
               <input
                 id="acquisitionSource"
                 name="acquisitionSource"
@@ -393,6 +528,7 @@ async function EditAssetContent({
               <label htmlFor="acquisitionCost" className={labelClass}>
                 Harga Perolehan (Rp)
               </label>
+
               <input
                 id="acquisitionCost"
                 name="acquisitionCost"
@@ -406,7 +542,7 @@ async function EditAssetContent({
           </div>
         </div>
 
-        {/* Kondisi dan Status */}
+        {/* KONDISI DAN STATUS */}
         <div className="rounded-xl border border-gray-200 bg-white p-6">
           <h2 className="mb-5 font-semibold text-gray-900">
             Kondisi dan Status Barang
@@ -417,6 +553,7 @@ async function EditAssetContent({
               <label htmlFor="condition" className={labelClass}>
                 Kondisi Barang
               </label>
+
               <select
                 id="condition"
                 name="condition"
@@ -433,29 +570,67 @@ async function EditAssetContent({
               <label htmlFor="status" className={labelClass}>
                 Status Barang
               </label>
-              <select
-                id="status"
-                name="status"
-                defaultValue={asset.status}
-                className={inputClass}
-              >
-                <option value="AVAILABLE">Tersedia</option>
-                <option value="BORROWED">Dipinjam</option>
-                <option value="MAINTENANCE">Pemeliharaan</option>
-                <option value="DISPOSED">Dihapus</option>
-              </select>
 
-              <p className="mt-2 text-xs text-gray-500">
-                Perubahan status yang terkait proses peminjaman,
-                pemeliharaan, atau penghapusan sebaiknya dilakukan
-                melalui modul terkait.
-              </p>
+              {asset.trackingType === "QUANTITY" ? (
+                <>
+                  <input
+                    type="hidden"
+                    name="status"
+                    value={asset.status}
+                  />
+
+                  <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm font-medium text-gray-900">
+                    {asset.status === "AVAILABLE" && "Tersedia"}
+                    {asset.status === "BORROWED" && "Dipinjam"}
+                    {asset.status === "MAINTENANCE" && "Pemeliharaan"}
+                    {asset.status === "DISPOSED" && "Dihapus"}
+                  </div>
+
+                  <p className="mt-2 text-xs text-gray-500">
+                    Status aset quantity dikelola berdasarkan pergerakan
+                    stok melalui modul peminjaman dan pengelolaan barang.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <select
+                    id="status"
+                    name="status"
+                    defaultValue={asset.status}
+                    className={inputClass}
+                  >
+                    <option value="AVAILABLE">Tersedia</option>
+                    <option
+                      value="BORROWED"
+                      disabled={asset.status !== "BORROWED"}
+                    >
+                      Dipinjam
+                    </option>
+                    <option value="MAINTENANCE">
+                      Pemeliharaan
+                    </option>
+                    <option
+                      value="DISPOSED"
+                      disabled={asset.status !== "DISPOSED"}
+                    >
+                      Dihapus
+                    </option>
+                  </select>
+
+                  <p className="mt-2 text-xs text-gray-500">
+                    Perubahan status yang terkait proses peminjaman,
+                    pemeliharaan, atau penghapusan sebaiknya dilakukan
+                    melalui modul terkait.
+                  </p>
+                </>
+              )}
             </div>
 
             <div className="md:col-span-2">
               <label htmlFor="description" className={labelClass}>
                 Deskripsi / Keterangan
               </label>
+
               <textarea
                 id="description"
                 name="description"
@@ -467,7 +642,7 @@ async function EditAssetContent({
           </div>
         </div>
 
-        {/* Tombol */}
+        {/* TOMBOL */}
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <Link
             href={`/dashboard/assets/${asset.id}`}
