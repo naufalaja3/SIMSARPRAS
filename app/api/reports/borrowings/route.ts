@@ -21,7 +21,6 @@ const BORROWING_STATUSES = [
   "RETURNED",
   "REJECTED",
   "CANCELLED",
-  "OVERDUE",
 ] as const;
 
 type BorrowingStatus = (typeof BORROWING_STATUSES)[number];
@@ -34,7 +33,6 @@ function getStatusLabel(status: string) {
     RETURNED: "Dikembalikan",
     REJECTED: "Ditolak",
     CANCELLED: "Dibatalkan",
-    OVERDUE: "Terlambat",
   };
 
   return labels[status] ?? status;

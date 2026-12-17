@@ -890,4 +890,267 @@ export async function restoreDamagedStock(formData: FormData) {
   redirect(`/dashboard/assets/${assetId}?success=restored`);
 }
 
+/**
+ * PENGHAPUSAN ASET LANGSUNG
+ *
+ * Stok rusak diprioritaskan untuk dihapus.
+ * Stok tersedia digunakan jika stok rusak tidak mencukupi.
+ *
+ * quantity asli tidak berubah.
+ * disposedQuantity bertambah.
+ */
+export async function disposeAsset(formData: FormData) {
+  const user = await requireAssetUser();
+
+  const assetId = String(
+    formData.get("assetId") ?? ""
+  ).trim();
+
+  const quantityValue = String(
+    formData.get("quantity") ?? ""
+  ).trim();
+
+  const reason = String(
+    formData.get("reason") ?? ""
+  ).trim();
+
+  const conditionNotes = String(
+    formData.get("conditionNotes") ?? ""
+  ).trim();
+
+  const quantity = Number(quantityValue);
+
+  if (
+    !assetId ||
+    !Number.isSafeInteger(quantity) ||
+    quantity < 1 ||
+    quantity > 100000 ||
+    !reason ||
+    reason.length > 5000 ||
+    conditionNotes.length > 5000
+  ) {
+    redirect("/dashboard/assets?error=dispose_invalid");
+  }
+
+  await requireAssetOwnership(assetId, user.role);
+
+  try {
+    await prisma.$transaction(
+      async (tx) => {
+        const asset = await tx.asset.findFirst({
+          where: {
+            id: assetId,
+            ...getAssetScopeWhere(user.role),
+          },
+          select: {
+            id: true,
+            assetCode: true,
+            name: true,
+            trackingType: true,
+            quantity: true,
+            availableQuantity: true,
+            borrowedQuantity: true,
+            damagedQuantity: true,
+            maintenanceQuantity: true,
+            disposedQuantity: true,
+            status: true,
+            condition: true,
+          },
+        });
+
+        if (!asset) {
+          throw new Error("ASSET_NOT_FOUND");
+        }
+
+        const previousStock: StockData = {
+          quantity: asset.quantity,
+          availableQuantity: asset.availableQuantity,
+          borrowedQuantity: asset.borrowedQuantity,
+          damagedQuantity: asset.damagedQuantity,
+          maintenanceQuantity: asset.maintenanceQuantity,
+          disposedQuantity: asset.disposedQuantity,
+        };
+
+        validateStockBalance(previousStock);
+
+        // Aset individual hanya dapat dihapus satu unit.
+        if (
+          asset.trackingType === "INDIVIDUAL" &&
+          (asset.quantity !== 1 || quantity !== 1)
+        ) {
+          throw new Error("INDIVIDUAL_QUANTITY_INVALID");
+        }
+
+        // Hanya stok tersedia dan rusak yang dapat dihapus.
+        const eligibleQuantity =
+          asset.availableQuantity +
+          asset.damagedQuantity;
+
+        if (
+          eligibleQuantity < 1 ||
+          quantity > eligibleQuantity
+        ) {
+          throw new Error("DISPOSAL_STOCK_INVALID");
+        }
+
+        // Prioritaskan stok rusak.
+        const damagedToDispose = Math.min(
+          quantity,
+          asset.damagedQuantity
+        );
+
+        const availableToDispose =
+          quantity - damagedToDispose;
+
+        const nextStock: StockData = {
+          quantity: asset.quantity,
+          availableQuantity:
+            asset.availableQuantity - availableToDispose,
+          borrowedQuantity: asset.borrowedQuantity,
+          damagedQuantity:
+            asset.damagedQuantity - damagedToDispose,
+          maintenanceQuantity: asset.maintenanceQuantity,
+          disposedQuantity:
+            asset.disposedQuantity + quantity,
+        };
+
+        validateStockBalance(nextStock);
+
+        const nextStatus = calculateAssetStatus(nextStock);
+
+        // Pengaman terhadap perubahan stok bersamaan.
+        const updatedAsset = await tx.asset.updateMany({
+          where: {
+            id: asset.id,
+            ...getAssetScopeWhere(user.role),
+            quantity: asset.quantity,
+            availableQuantity: asset.availableQuantity,
+            damagedQuantity: asset.damagedQuantity,
+            disposedQuantity: asset.disposedQuantity,
+            borrowedQuantity: asset.borrowedQuantity,
+            maintenanceQuantity: asset.maintenanceQuantity,
+          },
+          data: {
+            availableQuantity: {
+              decrement: availableToDispose,
+            },
+            damagedQuantity: {
+              decrement: damagedToDispose,
+            },
+            disposedQuantity: {
+              increment: quantity,
+            },
+            status: nextStatus,
+          },
+        });
+
+        if (updatedAsset.count !== 1) {
+          throw new Error("DISPOSAL_STOCK_INVALID");
+        }
+
+        const now = new Date();
+
+        const dateCode = now
+          .toISOString()
+          .slice(0, 10)
+          .replace(/-/g, "");
+
+        const disposalCode =
+          `HPS-${dateCode}-${randomUUID()
+            .replace(/-/g, "")
+            .slice(0, 8)
+            .toUpperCase()}`;
+
+        // Simpan transaksi penghapusan permanen.
+        const disposal = await tx.disposal.create({
+          data: {
+            disposalCode,
+            requestedBy: user.id,
+            approvedBy: null,
+            requestDate: now,
+            approvalDate: null,
+            completedAt: now,
+            status: "COMPLETED",
+            reason,
+            items: {
+              create: {
+                assetId: asset.id,
+                quantity,
+                conditionNotes: conditionNotes || null,
+              },
+            },
+          },
+          select: {
+            id: true,
+            disposalCode: true,
+          },
+        });
+
+        // Audit Log dalam transaksi yang sama.
+        await createAuditLog(
+          {
+            userId: user.id,
+            action: "DISPOSE",
+            entityType: "ASSET",
+            entityId: asset.id,
+            oldValues: {
+              ...previousStock,
+              status: asset.status,
+            },
+            newValues: {
+              ...nextStock,
+              status: nextStatus,
+              disposalId: disposal.id,
+              disposalCode: disposal.disposalCode,
+              disposalQuantity: quantity,
+              damagedDisposed: damagedToDispose,
+              availableDisposed: availableToDispose,
+              reason,
+              conditionNotes: conditionNotes || null,
+            },
+          },
+          tx
+        );
+      },
+      {
+        isolationLevel: "Serializable",
+      }
+    );
+  } catch (error) {
+    console.error("DISPOSE ASSET ERROR:", error);
+
+    if (
+      error instanceof Error &&
+      error.message === "ASSET_NOT_FOUND"
+    ) {
+      notFound();
+    }
+
+    if (
+      error instanceof Error &&
+      error.message === "INDIVIDUAL_QUANTITY_INVALID"
+    ) {
+      redirect("/dashboard/assets?error=dispose_invalid");
+    }
+
+    if (
+      error instanceof Error &&
+      error.message === "DISPOSAL_STOCK_INVALID"
+    ) {
+      redirect("/dashboard/assets?error=dispose_stock_invalid");
+    }
+
+    redirect("/dashboard/assets?error=dispose_failed");
+  }
+
+  revalidatePath("/dashboard/assets");
+  revalidatePath(`/dashboard/assets/${assetId}`);
+  revalidatePath("/dashboard/reports");
+  revalidatePath("/dashboard/reports/disposals");
+  revalidatePath("/dashboard");
+  revalidatePath("/dashboard/audit-logs");
+
+  redirect("/dashboard/assets?success=disposed");
+}
+
 

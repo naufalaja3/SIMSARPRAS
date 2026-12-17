@@ -10,7 +10,6 @@ import {
   Package,
   CheckCircle2,
   Clock,
-  AlertCircle,
   XCircle,
   ChevronLeft,
   ChevronRight,
@@ -38,7 +37,6 @@ const BORROWING_STATUSES = [
   "RETURNED",
   "REJECTED",
   "CANCELLED",
-  "OVERDUE",
 ] as const;
 
 type BorrowingStatus = (typeof BORROWING_STATUSES)[number];
@@ -87,7 +85,6 @@ function getStatusLabel(status: string) {
     RETURNED: "Dikembalikan",
     REJECTED: "Ditolak",
     CANCELLED: "Dibatalkan",
-    OVERDUE: "Terlambat",
   };
 
   return labels[status] ?? status;
@@ -101,7 +98,6 @@ function getStatusStyle(status: string) {
     RETURNED: "bg-emerald-100 text-emerald-800",
     REJECTED: "bg-red-100 text-red-800",
     CANCELLED: "bg-slate-100 text-slate-700",
-    OVERDUE: "bg-orange-100 text-orange-800",
   };
 
   return styles[status] ?? "bg-slate-100 text-slate-700";
@@ -114,8 +110,6 @@ function getStatusIcon(status: string) {
     case "PENDING":
     case "APPROVED":
       return Clock;
-    case "OVERDUE":
-      return AlertCircle;
     case "REJECTED":
     case "CANCELLED":
       return XCircle;
@@ -135,7 +129,6 @@ function parseDate(value?: string, endOfDay = false) {
 
   if (Number.isNaN(date.getTime())) return undefined;
 
-  // Memastikan tanggal benar-benar valid, bukan hasil normalisasi.
   if (date.toISOString().slice(0, 10) !== value) {
     return undefined;
   }
@@ -150,13 +143,10 @@ function parseDate(value?: string, endOfDay = false) {
 function getBorrowingScope(role: AppUserRole) {
   const assetScope = getAssetScopeWhere(role);
 
-  // Wakasek dapat melihat seluruh peminjaman.
   if (Object.keys(assetScope).length === 0) {
     return {};
   }
 
-  // Kepala Lab dan Kepala TU hanya dapat melihat
-  // peminjaman yang seluruh barangnya berada di unit mereka.
   return {
     items: {
       some: {
@@ -329,7 +319,6 @@ async function BorrowingsReportContent({
     pendingBorrowings,
     activeBorrowings,
     returnedBorrowings,
-    overdueBorrowings,
   ] = await Promise.all([
     prisma.borrowing.count({
       where: borrowingScope,
@@ -346,7 +335,7 @@ async function BorrowingsReportContent({
       where: {
         ...borrowingScope,
         status: {
-          in: ["APPROVED", "BORROWED", "OVERDUE"],
+          in: ["APPROVED", "BORROWED"],
         },
       },
     }),
@@ -355,13 +344,6 @@ async function BorrowingsReportContent({
       where: {
         ...borrowingScope,
         status: "RETURNED",
-      },
-    }),
-
-    prisma.borrowing.count({
-      where: {
-        ...borrowingScope,
-        status: "OVERDUE",
       },
     }),
   ]);
@@ -434,7 +416,7 @@ async function BorrowingsReportContent({
       </div>
 
       {/* STATISTIK */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           title="Total Peminjaman"
           value={totalBorrowings}
@@ -461,13 +443,6 @@ async function BorrowingsReportContent({
           value={returnedBorrowings}
           icon={CheckCircle2}
           color="emerald"
-        />
-
-        <StatCard
-          title="Terlambat"
-          value={overdueBorrowings}
-          icon={AlertCircle}
-          color="red"
         />
       </div>
 
@@ -617,54 +592,52 @@ async function BorrowingsReportContent({
 
       {/* TABEL */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        
         <div className="flex flex-col gap-4 border-b border-slate-200 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
-        <div>
+          <div>
             <h2 className="font-semibold text-slate-900">
-            Riwayat Peminjaman
+              Riwayat Peminjaman
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-            Menampilkan {borrowings.length} dari{" "}
-            {totalRecords.toLocaleString("id-ID")} transaksi.
+              Menampilkan {borrowings.length} dari{" "}
+              {totalRecords.toLocaleString("id-ID")} transaksi.
             </p>
-        </div>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="mr-2 flex items-center gap-2 text-sm text-slate-500">
-            <CalendarDays size={16} />
-            Berdasarkan tanggal peminjaman
+              <CalendarDays size={16} />
+              Berdasarkan tanggal peminjaman
             </div>
 
             <a
-            href={`/api/reports/borrowings?${new URLSearchParams({
+              href={`/api/reports/borrowings?${new URLSearchParams({
                 format: "xlsx",
                 ...(search ? { search } : {}),
                 ...(selectedStatus ? { status: selectedStatus } : {}),
                 ...(from ? { from } : {}),
                 ...(to ? { to } : {}),
-            }).toString()}`}
-            className="inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
+              }).toString()}`}
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
             >
-            <FileText size={16} />
-            Export Excel
+              <FileText size={16} />
+              Export Excel
             </a>
 
             <a
-            href={`/api/reports/borrowings?${new URLSearchParams({
+              href={`/api/reports/borrowings?${new URLSearchParams({
                 format: "pdf",
                 ...(search ? { search } : {}),
                 ...(selectedStatus ? { status: selectedStatus } : {}),
                 ...(from ? { from } : {}),
                 ...(to ? { to } : {}),
-            }).toString()}`}
-            className="inline-flex items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-bold text-red-700 transition hover:bg-red-100"
+              }).toString()}`}
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-bold text-red-700 transition hover:bg-red-100"
             >
-            <FileText size={16} />
-            Export PDF
+              <FileText size={16} />
+              Export PDF
             </a>
+          </div>
         </div>
-        </div>
-
 
         {borrowings.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-5 py-16 text-center">
@@ -853,14 +826,13 @@ function StatCard({
   title: string;
   value: number;
   icon: React.ElementType;
-  color: "blue" | "amber" | "indigo" | "emerald" | "red";
+  color: "blue" | "amber" | "indigo" | "emerald";
 }) {
   const colorStyles = {
     blue: "bg-blue-50 text-blue-700",
     amber: "bg-amber-50 text-amber-700",
     indigo: "bg-indigo-50 text-indigo-700",
     emerald: "bg-emerald-50 text-emerald-700",
-    red: "bg-red-50 text-red-700",
   };
 
   return (
@@ -889,8 +861,8 @@ function BorrowingsReportSkeleton() {
     <div className="animate-pulse space-y-6">
       <div className="h-20 rounded-xl bg-slate-200" />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        {Array.from({ length: 5 }).map((_, index) => (
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, index) => (
           <div
             key={index}
             className="h-28 rounded-xl bg-slate-200"

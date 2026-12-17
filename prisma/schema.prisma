@@ -1,3 +1,4 @@
+
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -71,7 +72,6 @@ enum BorrowingStatus {
   RETURNED
   REJECTED
   CANCELLED
-  OVERDUE
 
   @@map("borrowing_status")
 }
@@ -399,7 +399,6 @@ model BorrowingItem {
 // 9. MAINTENANCE REPORTS
 // ==========================================
 
-
 model MaintenanceReport {
   id          String              @id @default(uuid()) @db.Char(36)
   assetId     String              @map("asset_id") @db.Char(36)
@@ -423,7 +422,6 @@ model MaintenanceReport {
   @@index([status])
   @@map("maintenance_reports")
 }
-
 
 // ==========================================
 // 10. MAINTENANCE HISTORIES
@@ -578,8 +576,10 @@ model Disposal {
   requestedBy  String         @map("requested_by") @db.Char(36)
   approvedBy   String?        @map("approved_by") @db.Char(36)
   disposalCode String         @unique @map("disposal_code") @db.VarChar(50)
+  rejectionReason String? @map("rejection_reason") @db.Text
   requestDate  DateTime       @map("request_date") @db.Date
   approvalDate DateTime?      @map("approval_date") @db.Date
+  completedAt  DateTime?      @map("completed_at") @db.DateTime(3)
   status       DisposalStatus @default(PENDING)
   reason       String         @db.Text
   documentUrl  String?        @map("document_url") @db.VarChar(500)
@@ -599,10 +599,12 @@ model Disposal {
 // 17. DISPOSAL ITEMS
 // ==========================================
 
+
 model DisposalItem {
   id             String  @id @default(uuid()) @db.Char(36)
   disposalId     String  @map("disposal_id") @db.Char(36)
   assetId        String  @map("asset_id") @db.Char(36)
+  quantity       Int     @default(1)
   conditionNotes String? @map("condition_notes") @db.Text
 
   disposal Disposal @relation(fields: [disposalId], references: [id], onDelete: Restrict)
@@ -612,6 +614,7 @@ model DisposalItem {
   @@index([assetId])
   @@map("disposal_items")
 }
+
 
 // ==========================================
 // 18. NOTIFICATIONS

@@ -21,6 +21,7 @@ import {
   ChevronRight,
   History,
   DoorOpen,
+  Wrench,
   LucideIcon,
 } from "lucide-react";
 
@@ -94,6 +95,11 @@ const navigation: Record<UserRole, MenuGroup[]> = {
           href: "/dashboard/borrowings",
           icon: ClipboardList,
         },
+        {
+          label: "Pemeliharaan",
+          href: "/dashboard/maintenance",
+          icon: Wrench,
+        },
       ],
     },
     {
@@ -152,6 +158,11 @@ const navigation: Record<UserRole, MenuGroup[]> = {
           href: "/dashboard/borrowings",
           icon: ClipboardList,
         },
+        {
+          label: "Pemeliharaan",
+          href: "/dashboard/maintenance",
+          icon: Wrench,
+        },
       ],
     },
   ],
@@ -179,6 +190,11 @@ const navigation: Record<UserRole, MenuGroup[]> = {
           label: "Peminjaman",
           href: "/dashboard/borrowings",
           icon: ClipboardList,
+        },
+        {
+          label: "Pemeliharaan",
+          href: "/dashboard/maintenance",
+          icon: Wrench,
         },
       ],
     },

@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   FileSpreadsheet,
+  Trash2,
 } from "lucide-react";
 
 import { prisma } from "@/src/lib/prisma";
@@ -171,7 +172,7 @@ async function ReportsContent() {
       where: {
         ...borrowingScope,
         status: {
-          in: ["APPROVED", "BORROWED", "OVERDUE"],
+          in: ["APPROVED", "BORROWED"],
         },
       },
     }),
@@ -297,6 +298,16 @@ async function ReportsContent() {
       iconBg: "bg-violet-50",
       iconColor: "text-violet-600",
       label: "Lokasi",
+    },
+    {
+      title: "Laporan Penghapusan Aset",
+      description:
+        "Lihat riwayat aset yang telah dihapus, jumlah barang, alasan penghapusan, petugas, dan tanggal transaksi. Tersedia export Excel dan PDF.",
+      href: "/dashboard/reports/disposals",
+      icon: Trash2,
+      iconBg: "bg-red-50",
+      iconColor: "text-red-600",
+      label: "Penghapusan",
     },
   ];
 
@@ -663,7 +674,7 @@ function ReportsSkeleton() {
       <div className="h-52 rounded-2xl border border-slate-200 bg-white" />
 
       <div className="grid gap-4 md:grid-cols-2">
-        {Array.from({ length: 4 }).map((_, index) => (
+        {Array.from({ length: 5 }).map((_, index) => (
           <div
             key={index}
             className="h-44 rounded-2xl border border-slate-200 bg-white"

@@ -18,7 +18,6 @@ import {
   requireAssetUser,
   getAssetScopeWhere,
 } from "@/src/lib/asset-access";
-import { updateOverdueBorrowings } from "@/src/lib/borrowing-overdue";
 
 import BorrowingReturn from "./borrowing-return";
 import BorrowingCancel from "./borrowing-cancel";
@@ -65,7 +64,6 @@ function getStatusLabel(status: string) {
     RETURNED: "Dikembalikan",
     REJECTED: "Ditolak",
     CANCELLED: "Dibatalkan",
-    OVERDUE: "Terlambat",
   };
 
   return labels[status] ?? status;
@@ -79,7 +77,6 @@ function getStatusStyle(status: string) {
     RETURNED: "bg-green-100 text-green-800",
     REJECTED: "bg-red-100 text-red-800",
     CANCELLED: "bg-gray-100 text-gray-700",
-    OVERDUE: "bg-red-100 text-red-800",
   };
 
   return styles[status] ?? "bg-gray-100 text-gray-700";
@@ -144,11 +141,6 @@ async function BorrowingDetailContent({
   const query = await searchParams;
 
   const user = await requireAssetUser();
-
-  // Periksa keterlambatan berdasarkan tanggal WIB.
-  // Pemeriksaan mengikuti unit yang boleh dikelola pengguna.
-  await updateOverdueBorrowings(user.id, user.role);
-
   const scopeWhere = getAssetScopeWhere(user.role);
 
   const borrowing = await prisma.borrowing.findFirst({
@@ -256,9 +248,7 @@ async function BorrowingDetailContent({
       : [];
 
   const isBorrowed = borrowing.status === "BORROWED";
-  const isOverdue = borrowing.status === "OVERDUE";
-
-  const canReturnItems = isBorrowed || isOverdue;
+  const canReturnItems = isBorrowed;
 
   const hasAnyReturnedItem = borrowing.items.some(
     (item) => item.returnedQuantity > 0

@@ -8,12 +8,10 @@ import {
   Search,
   Package,
   CheckCircle2,
-  AlertTriangle,
   ArrowUpRight,
 } from "lucide-react";
 
 import { prisma } from "@/src/lib/prisma";
-import { updateOverdueBorrowings } from "@/src/lib/borrowing-overdue";
 import {
   requireAssetUser,
   getAssetScopeWhere,
@@ -30,7 +28,6 @@ type BorrowingsPageProps = {
 const statusOptions = [
   { value: "BORROWED", label: "Sedang Dipinjam" },
   { value: "RETURNED", label: "Sudah Dikembalikan" },
-  { value: "OVERDUE", label: "Terlambat" },
   { value: "PENDING", label: "Menunggu Persetujuan" },
   { value: "APPROVED", label: "Disetujui" },
   { value: "REJECTED", label: "Ditolak" },
@@ -40,7 +37,6 @@ const statusOptions = [
 const statusStyles: Record<string, string> = {
   BORROWED: "bg-blue-100 text-blue-700",
   RETURNED: "bg-green-100 text-green-700",
-  OVERDUE: "bg-red-100 text-red-700",
   PENDING: "bg-yellow-100 text-yellow-700",
   APPROVED: "bg-indigo-100 text-indigo-700",
   REJECTED: "bg-red-100 text-red-700",
@@ -50,7 +46,6 @@ const statusStyles: Record<string, string> = {
 const statusLabels: Record<string, string> = {
   BORROWED: "Sedang Dipinjam",
   RETURNED: "Dikembalikan",
-  OVERDUE: "Terlambat",
   PENDING: "Menunggu Persetujuan",
   APPROVED: "Disetujui",
   REJECTED: "Ditolak",
@@ -95,22 +90,17 @@ function formatDateTime(date: Date) {
 function getBorrowingScope(role: AppUserRole) {
   const assetScope = getAssetScopeWhere(role);
 
-  // WAKASEK_SARPRAS dapat melihat seluruh transaksi.
   if (Object.keys(assetScope).length === 0) {
     return {};
   }
 
   return {
     items: {
-      // Minimal harus memiliki satu barang dari unitnya.
       some: {
         asset: {
           is: assetScope,
         },
       },
-
-      // Seluruh barang dalam transaksi harus berasal
-      // dari unit yang sama.
       every: {
         asset: {
           is: assetScope,
@@ -126,10 +116,6 @@ async function BorrowingsContent({
   await connection();
 
   const user = await requireAssetUser();
-
-  // Periksa dan perbarui status peminjaman yang terlambat.
-  await updateOverdueBorrowings(user.id, user.role);
-
   const params = await searchParams;
 
   const search = params.search?.trim() ?? "";
@@ -178,8 +164,7 @@ async function BorrowingsContent({
           | "BORROWED"
           | "RETURNED"
           | "REJECTED"
-          | "CANCELLED"
-          | "OVERDUE",
+          | "CANCELLED",
       }
     : {};
 
@@ -192,7 +177,6 @@ async function BorrowingsContent({
     totalBorrowings,
     activeBorrowings,
     returnedBorrowings,
-    overdueBorrowings,
   ] = await Promise.all([
     prisma.borrowing.findMany({
       where,
@@ -242,9 +226,7 @@ async function BorrowingsContent({
         AND: [
           scopeWhere,
           {
-            status: {
-              in: ["BORROWED", "OVERDUE"],
-            },
+            status: "BORROWED",
           },
         ],
       },
@@ -256,17 +238,6 @@ async function BorrowingsContent({
           scopeWhere,
           {
             status: "RETURNED",
-          },
-        ],
-      },
-    }),
-
-    prisma.borrowing.count({
-      where: {
-        AND: [
-          scopeWhere,
-          {
-            status: "OVERDUE",
           },
         ],
       },
@@ -302,7 +273,7 @@ async function BorrowingsContent({
         </Link>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard
           title="Total Transaksi"
           value={totalBorrowings}
@@ -322,13 +293,6 @@ async function BorrowingsContent({
           value={returnedBorrowings}
           icon={<CheckCircle2 size={20} />}
           color="green"
-        />
-
-        <StatCard
-          title="Terlambat"
-          value={overdueBorrowings}
-          icon={<AlertTriangle size={20} />}
-          color="red"
         />
       </div>
 
@@ -565,13 +529,12 @@ function StatCard({
   title: string;
   value: number;
   icon: React.ReactNode;
-  color: "blue" | "indigo" | "green" | "red";
+  color: "blue" | "indigo" | "green";
 }) {
   const colors = {
     blue: "bg-blue-50 text-blue-600",
     indigo: "bg-indigo-50 text-indigo-600",
     green: "bg-green-50 text-green-600",
-    red: "bg-red-50 text-red-600",
   };
 
   return (

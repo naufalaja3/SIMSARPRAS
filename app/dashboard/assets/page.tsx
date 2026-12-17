@@ -1,4 +1,4 @@
-
+import DisposeAssetDialog from "./dispose-asset-dialog";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import Link from "next/link";
@@ -574,6 +574,15 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                             <Pencil size={14} />
                             Edit
                           </Link>
+
+                          <DisposeAssetDialog
+                            assetId={asset.id}
+                            assetCode={asset.assetCode}
+                            assetName={asset.name}
+                            trackingType={asset.trackingType}
+                            availableQuantity={asset.availableQuantity}
+                            damagedQuantity={asset.damagedQuantity}
+                          />
                         </div>
                       </td>
                     </tr>

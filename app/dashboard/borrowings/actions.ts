@@ -602,7 +602,7 @@ export async function returnBorrowingItem(
       borrowingId,
       borrowing: {
         status: {
-          in: ["BORROWED", "OVERDUE"],
+          in: ["BORROWED"],
         },
       },
       asset: {
@@ -693,7 +693,7 @@ export async function returnBorrowingItem(
             borrowingId,
             borrowing: {
               status: {
-                in: ["BORROWED", "OVERDUE"],
+                in: ["BORROWED"],
               },
             },
             asset: {
@@ -1131,7 +1131,7 @@ export async function returnBorrowingItem(
  * MEMBATALKAN PEMINJAMAN
  *
  * Ketentuan:
- * - Hanya BORROWED atau OVERDUE.
+  * - Hanya BORROWED.
  * - Tidak boleh ada barang yang sudah dikembalikan.
  * - Seluruh stok dikembalikan dari borrowedQuantity
  *   ke availableQuantity.
@@ -1156,7 +1156,7 @@ export async function cancelBorrowing(formData: FormData) {
           where: {
             id: borrowingId,
             status: {
-              in: ["BORROWED", "OVERDUE"],
+              in: ["BORROWED"],
             },
           },
           include: {
@@ -1317,7 +1317,7 @@ export async function cancelBorrowing(formData: FormData) {
             where: {
               id: borrowing.id,
               status: {
-                in: ["BORROWED", "OVERDUE"],
+                in: ["BORROWED"],
               },
             },
             data: {
