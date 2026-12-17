@@ -1,3 +1,4 @@
+
 import DisposeAssetDialog from "./dispose-asset-dialog";
 import { connection } from "next/server";
 import { Suspense } from "react";
@@ -38,18 +39,12 @@ const allowedStatuses = [
   "AVAILABLE",
   "BORROWED",
   "MAINTENANCE",
-  "DISPOSED",
 ];
 
 async function AssetsContent({ searchParams }: AssetsPageProps) {
   await connection();
 
-  // Validasi akun dan role dari database
   const currentUser = await requireAssetUser();
-
-  // Wakasek: semua aset
-  // Kepala Lab: aset di ruangan Laboratorium
-  // Kepala TU: aset di ruangan TU
   const assetScope = getAssetScopeWhere(currentUser.role);
 
   const managedUnit: RoomsManagementUnit | null =
@@ -74,9 +69,14 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
     ? status
     : "";
 
-  // Filter utama inventaris
+  // Aset yang sudah dihapus sepenuhnya tidak ditampilkan.
+  // Aset yang hanya dihapus sebagian tetap ditampilkan.
   const assetWhere = {
     ...assetScope,
+
+    status: {
+      not: "DISPOSED" as const,
+    },
 
     ...(search
       ? {
@@ -106,13 +106,11 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
           status: validStatus as
             | "AVAILABLE"
             | "BORROWED"
-            | "MAINTENANCE"
-            | "DISPOSED",
+            | "MAINTENANCE",
         }
       : {}),
   };
 
-  // Mengambil data inventaris dan statistik
   const [
     assets,
     totalAssets,
@@ -160,7 +158,10 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
     }),
 
     prisma.asset.count({
-      where: assetScope,
+      where: {
+        ...assetScope,
+        status: { not: "DISPOSED" },
+      },
     }),
 
     prisma.asset.count({
@@ -184,16 +185,23 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
       },
     }),
 
-    // Kepala Lab dan Kepala TU hanya melihat kategori
-    // yang memiliki aset dalam unit pengelolaannya.
     prisma.category.findMany({
       where: managedUnit
         ? {
             assets: {
-              some: assetScope,
+              some: {
+                ...assetScope,
+                status: { not: "DISPOSED" },
+              },
             },
           }
-        : undefined,
+        : {
+            assets: {
+              some: {
+                status: { not: "DISPOSED" },
+              },
+            },
+          },
       orderBy: {
         name: "asc",
       },
@@ -214,14 +222,12 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
     AVAILABLE: "Tersedia",
     BORROWED: "Dipinjam",
     MAINTENANCE: "Pemeliharaan",
-    DISPOSED: "Dihapus",
   };
 
   const statusColors: Record<string, string> = {
     AVAILABLE: "bg-green-50 text-green-700",
     BORROWED: "bg-blue-50 text-blue-700",
     MAINTENANCE: "bg-yellow-50 text-yellow-700",
-    DISPOSED: "bg-red-50 text-red-700",
   };
 
   const conditionColors: Record<string, string> = {
@@ -276,10 +282,7 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
             </div>
 
             <div>
-              <p className="text-sm text-gray-500">
-                Total Barang
-              </p>
-
+              <p className="text-sm text-gray-500">Total Barang</p>
               <p className="text-2xl font-bold text-gray-900">
                 {totalAssets}
               </p>
@@ -288,30 +291,21 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
         </div>
 
         <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <p className="text-sm text-gray-500">
-            Barang Tersedia
-          </p>
-
+          <p className="text-sm text-gray-500">Barang Tersedia</p>
           <p className="mt-2 text-2xl font-bold text-green-600">
             {availableAssets}
           </p>
         </div>
 
         <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <p className="text-sm text-gray-500">
-            Sedang Dipinjam
-          </p>
-
+          <p className="text-sm text-gray-500">Sedang Dipinjam</p>
           <p className="mt-2 text-2xl font-bold text-blue-600">
             {borrowedAssets}
           </p>
         </div>
 
         <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <p className="text-sm text-gray-500">
-            Pemeliharaan
-          </p>
-
+          <p className="text-sm text-gray-500">Pemeliharaan</p>
           <p className="mt-2 text-2xl font-bold text-yellow-600">
             {maintenanceAssets}
           </p>
@@ -356,10 +350,7 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                   <option value="">Semua Kategori</option>
 
                   {categories.map((category) => (
-                    <option
-                      key={category.id}
-                      value={category.id}
-                    >
+                    <option key={category.id} value={category.id}>
                       {category.name}
                     </option>
                   ))}
@@ -391,7 +382,6 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                   <option value="AVAILABLE">Tersedia</option>
                   <option value="BORROWED">Dipinjam</option>
                   <option value="MAINTENANCE">Pemeliharaan</option>
-                  <option value="DISPOSED">Dihapus</option>
                 </select>
               </div>
 
