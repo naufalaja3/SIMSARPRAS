@@ -1,7 +1,6 @@
 
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -40,24 +39,56 @@ const notifications: Record<string, Notification> = {
     message:
       "Transaksi peminjaman berhasil dibuat. Status barang sekarang tercatat sedang dipinjam dan stok tersedia sudah diperbarui.",
   },
+
   invalid: {
     type: "error",
     title: "Formulir belum lengkap!",
     message:
       "Periksa kembali nama peminjam, tujuan, tanggal, dan barang yang dipilih.",
   },
-  date: {
+
+  past_borrow_date: {
     type: "error",
     title: "Tanggal peminjaman tidak valid!",
     message:
-      "Tanggal rencana pengembalian harus sama dengan atau setelah tanggal peminjaman.",
+      "Tanggal peminjaman tidak boleh lebih awal dari hari ini. Silakan pilih tanggal hari ini atau tanggal mendatang.",
   },
-  unavailable: {
+
+  invalid_date: {
     type: "error",
-    title: "Stok barang tidak mencukupi!",
+    title: "Tanggal peminjaman tidak valid!",
     message:
-      "Salah satu barang yang dipilih sudah tidak tersedia atau jumlahnya melebihi stok yang dapat dipinjam. Periksa kembali pilihan barang.",
+      "Pastikan tanggal peminjaman dan rencana pengembalian valid. Tanggal pengembalian harus sama dengan atau setelah tanggal peminjaman.",
   },
+
+  no_assets: {
+    type: "error",
+    title: "Belum ada barang yang dipilih!",
+    message:
+      "Pilih minimal satu barang yang tersedia sebelum menyimpan transaksi peminjaman.",
+  },
+
+  asset_unavailable: {
+    type: "error",
+    title: "Barang tidak tersedia!",
+    message:
+      "Salah satu barang yang dipilih tidak ditemukan, tidak termasuk dalam lingkup pengelolaan Anda, atau sudah tidak tersedia untuk dipinjam. Periksa kembali pilihan barang.",
+  },
+
+  stock_invalid: {
+    type: "error",
+    title: "Data stok barang tidak valid!",
+    message:
+      "Terdapat ketidaksesuaian pada data stok barang. Transaksi tidak dapat diproses untuk menjaga keakuratan inventaris.",
+  },
+
+  invalid_quantity: {
+    type: "error",
+    title: "Jumlah peminjaman tidak valid!",
+    message:
+      "Jumlah unit yang diminta harus berupa bilangan bulat positif dan tidak boleh melebihi stok yang tersedia.",
+  },
+
   failed: {
     type: "error",
     title: "Terjadi kesalahan!",

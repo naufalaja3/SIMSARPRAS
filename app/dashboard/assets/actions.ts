@@ -9,6 +9,7 @@ import { createAuditLog } from "@/src/lib/audit-log";
 import {
   requireAssetUser,
   getManagedUnit,
+  getAssetScopeWhere,
   requireAssetRoomAccess,
   requireAssetOwnership,
 } from "@/src/lib/asset-access";
@@ -238,6 +239,7 @@ export async function createAsset(formData: FormData) {
     name: string;
     code: string;
     buildingId: string;
+    managementUnit: "UMUM" | "LABORATORIUM" | "TU";
     building: {
       name: string;
       code: string;
@@ -279,6 +281,7 @@ export async function createAsset(formData: FormData) {
         name: true,
         code: true,
         buildingId: true,
+        managementUnit: true,
         building: {
           select: {
             name: true,
@@ -555,6 +558,7 @@ export async function createAsset(formData: FormData) {
       buildingName: selectedRoom?.building.name ?? null,
       roomId: selectedRoom?.id ?? null,
       roomName: selectedRoom?.name ?? null,
+      managementUnit: selectedRoom?.managementUnit ?? null,
     },
   });
 
@@ -570,41 +574,37 @@ export async function createAsset(formData: FormData) {
  *
  * Hanya berlaku untuk aset QUANTITY.
  */
+
+
 export async function restoreDamagedStock(formData: FormData) {
   const user = await requireAssetUser();
 
-  const assetId = String(
-    formData.get("assetId") ?? ""
+  const assetId = String(formData.get("assetId") ?? "").trim();
+  const maintenanceReportId = String(
+    formData.get("maintenanceReportId") ?? ""
   ).trim();
-
-  const quantityValue = String(
-    formData.get("quantity") ?? ""
-  ).trim();
-
+  const quantityValue = String(formData.get("quantity") ?? "").trim();
   const quantity = Number(quantityValue);
 
   if (
     !assetId ||
+    !maintenanceReportId ||
     !Number.isSafeInteger(quantity) ||
     quantity < 1 ||
     quantity > 100000
   ) {
-    redirect(
-      `/dashboard/assets/${assetId}?error=restore_invalid`
-    );
+    redirect(`/dashboard/assets/${assetId}?error=restore_invalid`);
   }
 
-  // Periksa hak akses dan kepemilikan aset.
   await requireAssetOwnership(assetId, user.role);
 
-  let oldStock: StockData;
-
   try {
-    oldStock = await prisma.$transaction(
+    await prisma.$transaction(
       async (tx) => {
-        const asset = await tx.asset.findUnique({
+        const asset = await tx.asset.findFirst({
           where: {
             id: assetId,
+            ...getAssetScopeWhere(user.role),
           },
           select: {
             id: true,
@@ -615,6 +615,7 @@ export async function restoreDamagedStock(formData: FormData) {
             damagedQuantity: true,
             maintenanceQuantity: true,
             disposedQuantity: true,
+            condition: true,
           },
         });
 
@@ -622,15 +623,53 @@ export async function restoreDamagedStock(formData: FormData) {
           throw new Error("ASSET_NOT_FOUND");
         }
 
-        if (asset.trackingType !== "QUANTITY") {
-          throw new Error("INVALID_TRACKING_TYPE");
-        }
-
-        // Pastikan seluruh pembagian stok valid.
         validateStockBalance(asset);
 
-        // Jumlah pemulihan tidak boleh melebihi stok rusak.
-        if (quantity > asset.damagedQuantity) {
+        // Aset per barang hanya boleh dipulihkan satu unit.
+        if (
+          asset.trackingType === "INDIVIDUAL" &&
+          (asset.quantity !== 1 || quantity !== 1)
+        ) {
+          throw new Error("INDIVIDUAL_QUANTITY_INVALID");
+        }
+
+        const report = await tx.maintenanceReport.findFirst({
+          where: {
+            id: maintenanceReportId,
+            assetId,
+            status: "REPORTED",
+            asset: {
+              ...getAssetScopeWhere(user.role),
+            },
+          },
+          select: {
+            id: true,
+            quantity: true,
+            restoredQuantity: true,
+            severity: true,
+            description: true,
+          },
+        });
+
+        if (!report) {
+          throw new Error("MAINTENANCE_REPORT_NOT_FOUND");
+        }
+
+        if (
+          asset.trackingType === "INDIVIDUAL" &&
+          report.quantity !== 1
+        ) {
+          throw new Error("INDIVIDUAL_QUANTITY_INVALID");
+        }
+
+        const remainingQuantity =
+          report.quantity - report.restoredQuantity;
+
+        if (
+          remainingQuantity <= 0 ||
+          quantity > remainingQuantity ||
+          quantity > asset.damagedQuantity
+        ) {
           throw new Error("DAMAGED_STOCK_INVALID");
         }
 
@@ -645,24 +684,30 @@ export async function restoreDamagedStock(formData: FormData) {
 
         const nextStock: StockData = {
           quantity: asset.quantity,
-          availableQuantity:
-            asset.availableQuantity + quantity,
+          availableQuantity: asset.availableQuantity + quantity,
           borrowedQuantity: asset.borrowedQuantity,
-          damagedQuantity:
-            asset.damagedQuantity - quantity,
+          damagedQuantity: asset.damagedQuantity - quantity,
           maintenanceQuantity: asset.maintenanceQuantity,
           disposedQuantity: asset.disposedQuantity,
         };
 
         validateStockBalance(nextStock);
 
-        const updated = await tx.asset.updateMany({
+        const newRestoredQuantity =
+          report.restoredQuantity + quantity;
+
+        const isFullyRestored =
+          newRestoredQuantity === report.quantity;
+
+        // Pindahkan stok rusak menjadi tersedia.
+        const updatedAsset = await tx.asset.updateMany({
           where: {
             id: asset.id,
-            trackingType: "QUANTITY",
+            trackingType: asset.trackingType,
             damagedQuantity: {
               gte: quantity,
             },
+            ...getAssetScopeWhere(user.role),
           },
           data: {
             damagedQuantity: {
@@ -675,11 +720,109 @@ export async function restoreDamagedStock(formData: FormData) {
           },
         });
 
-        if (updated.count !== 1) {
+        if (updatedAsset.count !== 1) {
           throw new Error("DAMAGED_STOCK_INVALID");
         }
 
-        return previousStock;
+        // Perbarui laporan maintenance.
+        const updatedReport = await tx.maintenanceReport.updateMany({
+          where: {
+            id: report.id,
+            assetId,
+            status: "REPORTED",
+            restoredQuantity: report.restoredQuantity,
+          },
+          data: {
+            restoredQuantity: newRestoredQuantity,
+            ...(isFullyRestored
+              ? {
+                  status: "COMPLETED",
+                  completedAt: new Date(),
+                }
+              : {}),
+          },
+        });
+
+        if (updatedReport.count !== 1) {
+          throw new Error("MAINTENANCE_REPORT_UPDATE_FAILED");
+        }
+
+        // Catat riwayat pemulihan.
+        await tx.maintenanceHistory.create({
+          data: {
+            maintenanceReportId: report.id,
+            performedBy: user.id,
+            action:
+              asset.trackingType === "INDIVIDUAL"
+                ? "Pemulihan barang rusak menjadi baik"
+                : `Pemulihan ${quantity} unit barang rusak menjadi baik`,
+            performedAt: new Date(),
+            notes: isFullyRestored
+              ? "Seluruh unit dalam laporan berhasil dipulihkan."
+              : `Pemulihan sebagian. Sisa unit yang belum dipulihkan: ${
+                  report.quantity - newRestoredQuantity
+                }.`,
+          },
+        });
+
+        // Hitung ulang kondisi berdasarkan laporan aktif.
+        const activeReports = await tx.maintenanceReport.findMany({
+          where: {
+            assetId,
+            status: {
+              in: ["REPORTED", "IN_PROGRESS"],
+            },
+          },
+          select: {
+            severity: true,
+          },
+        });
+
+        const nextCondition =
+          activeReports.length === 0
+            ? "GOOD"
+            : activeReports.some(
+                  (item) =>
+                    item.severity === "HIGH" ||
+                    item.severity === "CRITICAL"
+                )
+              ? "MAJOR_DAMAGE"
+              : "MINOR_DAMAGE";
+
+        await tx.asset.update({
+          where: {
+            id: assetId,
+          },
+          data: {
+            condition: nextCondition,
+          },
+        });
+
+        // Audit log dalam transaksi yang sama.
+        await createAuditLog(
+          {
+            userId: user.id,
+            action: "RESTORE",
+            entityType: "ASSET",
+            entityId: assetId,
+            oldValues: {
+              ...previousStock,
+              condition: asset.condition,
+            },
+            newValues: {
+              ...nextStock,
+              restoredQuantity: quantity,
+              condition: nextCondition,
+              stockMovement: "DAMAGED_TO_AVAILABLE",
+              maintenanceReportId: report.id,
+              maintenanceReportStatus: isFullyRestored
+                ? "COMPLETED"
+                : "REPORTED",
+              totalRestoredQuantity: newRestoredQuantity,
+            },
+          },
+          tx
+        );
       },
       {
         isolationLevel: "Serializable",
@@ -697,7 +840,25 @@ export async function restoreDamagedStock(formData: FormData) {
 
     if (
       error instanceof Error &&
-      error.message === "INVALID_TRACKING_TYPE"
+      error.message === "MAINTENANCE_REPORT_NOT_FOUND"
+    ) {
+      redirect(
+        `/dashboard/assets/${assetId}?error=restore_report_invalid`
+      );
+    }
+
+    if (
+      error instanceof Error &&
+      error.message === "MAINTENANCE_REPORT_UPDATE_FAILED"
+    ) {
+      redirect(
+        `/dashboard/assets/${assetId}?error=restore_report_invalid`
+      );
+    }
+
+    if (
+      error instanceof Error &&
+      error.message === "INDIVIDUAL_QUANTITY_INVALID"
     ) {
       redirect(
         `/dashboard/assets/${assetId}?error=restore_invalid`
@@ -706,70 +867,27 @@ export async function restoreDamagedStock(formData: FormData) {
 
     if (
       error instanceof Error &&
-      error.message === "STOCK_BALANCE_INVALID"
+      (
+        error.message === "STOCK_BALANCE_INVALID" ||
+        error.message === "DAMAGED_STOCK_INVALID"
+      )
     ) {
       redirect(
         `/dashboard/assets/${assetId}?error=restore_stock_invalid`
       );
     }
 
-    if (
-      error instanceof Error &&
-      error.message === "DAMAGED_STOCK_INVALID"
-    ) {
-      redirect(
-        `/dashboard/assets/${assetId}?error=restore_stock_invalid`
-      );
-    }
-
-    redirect(
-      `/dashboard/assets/${assetId}?error=restore_failed`
-    );
+    redirect(`/dashboard/assets/${assetId}?error=restore_failed`);
   }
 
-  // Catat aktivitas pemulihan.
-  try {
-    await createAuditLog({
-      userId: user.id,
-      action: "RESTORE",
-      entityType: "ASSET",
-      entityId: assetId,
-      oldValues: {
-        quantity: oldStock.quantity,
-        availableQuantity: oldStock.availableQuantity,
-        borrowedQuantity: oldStock.borrowedQuantity,
-        damagedQuantity: oldStock.damagedQuantity,
-        maintenanceQuantity: oldStock.maintenanceQuantity,
-        disposedQuantity: oldStock.disposedQuantity,
-      },
-      newValues: {
-        quantity: oldStock.quantity,
-        availableQuantity:
-          oldStock.availableQuantity + quantity,
-        borrowedQuantity: oldStock.borrowedQuantity,
-        damagedQuantity:
-          oldStock.damagedQuantity - quantity,
-        maintenanceQuantity:
-          oldStock.maintenanceQuantity,
-        disposedQuantity: oldStock.disposedQuantity,
-
-        restoredQuantity: quantity,
-        condition: "GOOD",
-        stockMovement: "DAMAGED_TO_AVAILABLE",
-      },
-    });
-  } catch (error) {
-    console.error("RESTORE DAMAGED STOCK AUDIT ERROR:", error);
-  }
-
-  // Perbarui halaman yang menampilkan data stok.
   revalidatePath(`/dashboard/assets/${assetId}`);
   revalidatePath("/dashboard/assets");
-  revalidatePath("/dashboard/borrowings");
+  revalidatePath("/dashboard/maintenance");
   revalidatePath("/dashboard/reports");
+  revalidatePath("/dashboard/borrowings");
   revalidatePath("/dashboard");
 
-  redirect(
-    `/dashboard/assets/${assetId}?success=restored`
-  );
+  redirect(`/dashboard/assets/${assetId}?success=restored`);
 }
+
+

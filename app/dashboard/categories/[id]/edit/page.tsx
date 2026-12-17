@@ -1,4 +1,4 @@
-
+import { connection } from "next/server";
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -21,6 +21,8 @@ async function EditCategoryContent({
   params,
   searchParams,
 }: EditCategoryPageProps) {
+  await connection();
+
   const { id } = await params;
   const query = await searchParams;
 
@@ -43,7 +45,7 @@ async function EditCategoryContent({
 
   if (
     !currentUser ||
-    currentUser.role !== "ADMIN" ||
+    currentUser.role !== "WAKASEK_SARPRAS" ||
     !currentUser.isActive ||
     currentUser.deletedAt !== null
   ) {

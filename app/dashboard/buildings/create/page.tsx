@@ -37,7 +37,7 @@ async function CreateBuildingContent({
 
   if (
     !user ||
-    !["ADMIN", "SARPRAS"].includes(user.role) ||
+    user.role !== "WAKASEK_SARPRAS" ||
     !user.isActive ||
     user.deletedAt !== null
   ) {
@@ -91,6 +91,7 @@ async function CreateBuildingContent({
           <div className="rounded-lg bg-blue-50 p-3 text-blue-600">
             <Building2 size={22} />
           </div>
+
           <div>
             <h2 className="font-semibold text-gray-900">
               Informasi Gedung
@@ -108,6 +109,7 @@ async function CreateBuildingContent({
           >
             Nama Gedung <span className="text-red-500">*</span>
           </label>
+
           <input
             id="name"
             name="name"
@@ -126,6 +128,7 @@ async function CreateBuildingContent({
           >
             Kode Gedung <span className="text-red-500">*</span>
           </label>
+
           <input
             id="code"
             name="code"
@@ -135,6 +138,7 @@ async function CreateBuildingContent({
             placeholder="Contoh: GDG-A"
             className="w-full rounded-lg border border-gray-300 px-4 py-3 text-sm uppercase text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
           />
+
           <p className="text-xs text-gray-500">
             Kode gedung harus unik dan tidak boleh sama dengan gedung lain.
           </p>
@@ -147,6 +151,7 @@ async function CreateBuildingContent({
           >
             Deskripsi
           </label>
+
           <textarea
             id="description"
             name="description"

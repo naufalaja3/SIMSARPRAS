@@ -7,17 +7,17 @@ import {
   Plus,
   Search,
   Package,
-  Clock,
   CheckCircle2,
-  XCircle,
   AlertTriangle,
   ArrowUpRight,
 } from "lucide-react";
 
 import { prisma } from "@/src/lib/prisma";
+import { updateOverdueBorrowings } from "@/src/lib/borrowing-overdue";
 import {
   requireAssetUser,
   getAssetScopeWhere,
+  type AppUserRole,
 } from "@/src/lib/asset-access";
 
 type BorrowingsPageProps = {
@@ -75,18 +75,43 @@ function formatDateTime(date: Date) {
   }).format(date);
 }
 
-function getBorrowingScope(role: string) {
-  const assetScope = getAssetScopeWhere(role as Parameters<
-    typeof getAssetScopeWhere
-  >[0]);
+/**
+ * FILTER TRANSAKSI BERDASARKAN UNIT PENGELOLA
+ *
+ * WAKASEK_SARPRAS:
+ * - Dapat melihat seluruh transaksi.
+ *
+ * KEPALA_LAB:
+ * - Hanya melihat transaksi yang seluruh barangnya
+ *   berasal dari unit LABORATORIUM.
+ *
+ * KEPALA_TU:
+ * - Hanya melihat transaksi yang seluruh barangnya
+ *   berasal dari unit TU.
+ *
+ * Transaksi campuran tidak ditampilkan kepada
+ * Kepala Lab maupun Kepala TU.
+ */
+function getBorrowingScope(role: AppUserRole) {
+  const assetScope = getAssetScopeWhere(role);
 
+  // WAKASEK_SARPRAS dapat melihat seluruh transaksi.
   if (Object.keys(assetScope).length === 0) {
     return {};
   }
 
   return {
     items: {
+      // Minimal harus memiliki satu barang dari unitnya.
       some: {
+        asset: {
+          is: assetScope,
+        },
+      },
+
+      // Seluruh barang dalam transaksi harus berasal
+      // dari unit yang sama.
+      every: {
         asset: {
           is: assetScope,
         },
@@ -101,9 +126,14 @@ async function BorrowingsContent({
   await connection();
 
   const user = await requireAssetUser();
+
+  // Periksa dan perbarui status peminjaman yang terlambat.
+  await updateOverdueBorrowings(user.id, user.role);
+
   const params = await searchParams;
 
   const search = params.search?.trim() ?? "";
+
   const selectedStatus = statusOptions.some(
     (item) => item.value === params.status,
   )
@@ -111,6 +141,7 @@ async function BorrowingsContent({
     : "";
 
   const scopeWhere = getBorrowingScope(user.role);
+  const assetScope = getAssetScopeWhere(user.role);
 
   const searchWhere = search
     ? {
@@ -163,41 +194,44 @@ async function BorrowingsContent({
     returnedBorrowings,
     overdueBorrowings,
   ] = await Promise.all([
-    
-prisma.borrowing.findMany({
-  where,
-  include: {
-    borrower: {
-      select: {
-        id: true,
-        name: true,
-      },
-    },
-    recorder: {
-      select: {
-        id: true,
-        name: true,
-      },
-    },
-    items: {
+    prisma.borrowing.findMany({
+      where,
       include: {
-        asset: {
+        borrower: {
           select: {
             id: true,
-            assetCode: true,
             name: true,
-            trackingType: true,
+          },
+        },
+        recorder: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        items: {
+          where: {
+            asset: {
+              is: assetScope,
+            },
+          },
+          include: {
+            asset: {
+              select: {
+                id: true,
+                assetCode: true,
+                name: true,
+                trackingType: true,
+              },
+            },
           },
         },
       },
-    },
-  },
-  orderBy: {
-    borrowDate: "desc",
-  },
-  take: 100,
-}),
-
+      orderBy: {
+        borrowDate: "desc",
+      },
+      take: 100,
+    }),
 
     prisma.borrowing.count({
       where: scopeWhere,

@@ -3,6 +3,7 @@
 
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
+
 import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
 import { createAuditLog } from "@/src/lib/audit-log";
@@ -19,6 +20,7 @@ async function checkAccess() {
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
     select: {
+      id: true,
       role: true,
       isActive: true,
       deletedAt: true,
@@ -27,23 +29,25 @@ async function checkAccess() {
 
   if (
     !user ||
-    !["ADMIN", "SARPRAS"].includes(user.role) ||
+    user.role !== "WAKASEK_SARPRAS" ||
     !user.isActive ||
     user.deletedAt !== null
   ) {
     redirect("/dashboard");
   }
 
-  return session.user.id;
+  return user.id;
 }
 
 export async function createBuilding(formData: FormData) {
   const userId = await checkAccess();
 
   const name = String(formData.get("name") || "").trim();
+
   const code = String(formData.get("code") || "")
     .trim()
     .toUpperCase();
+
   const description =
     String(formData.get("description") || "").trim() || null;
 
@@ -98,9 +102,11 @@ export async function updateBuilding(formData: FormData) {
 
   const id = String(formData.get("id") || "");
   const name = String(formData.get("name") || "").trim();
+
   const code = String(formData.get("code") || "")
     .trim()
     .toUpperCase();
+
   const description =
     String(formData.get("description") || "").trim() || null;
 
@@ -160,6 +166,7 @@ export async function updateBuilding(formData: FormData) {
     });
   } catch (error) {
     console.error("Update building error:", error);
+
     redirect(`/dashboard/buildings/${id}/edit?error=failed`);
   }
 
@@ -179,7 +186,9 @@ export async function deleteBuilding(formData: FormData) {
     where: { id },
     include: {
       _count: {
-        select: { rooms: true },
+        select: {
+          rooms: true,
+        },
       },
     },
   });
@@ -210,6 +219,7 @@ export async function deleteBuilding(formData: FormData) {
     });
   } catch (error) {
     console.error("Delete building error:", error);
+
     redirect("/dashboard/buildings?error=deletefailed");
   }
 

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
 import { connection } from "next/server";
+
 type AuditLogsPageProps = {
   searchParams: Promise<{
     q?: string;
@@ -14,10 +15,7 @@ type AuditLogsPageProps = {
 async function AuditLogsContent({
   searchParams,
 }: AuditLogsPageProps) {
-  // ==========================================
-  // 1. AUTENTIKASI DAN OTORISASI ADMIN
-  // ==========================================
-
+  // AUTENTIKASI DAN OTORISASI WAKASEK SARPRAS
   await connection();
 
   const session = await auth();
@@ -39,17 +37,14 @@ async function AuditLogsContent({
 
   if (
     !currentUser ||
-    currentUser.role !== "ADMIN" ||
+    currentUser.role !== "WAKASEK_SARPRAS" ||
     !currentUser.isActive ||
     currentUser.deletedAt !== null
   ) {
     redirect("/dashboard");
   }
 
-  // ==========================================
-  // 2. PARAMETER PENCARIAN DAN FILTER
-  // ==========================================
-
+  // PARAMETER PENCARIAN DAN FILTER
   const params = await searchParams;
 
   const search = params.q?.trim() ?? "";
@@ -105,10 +100,7 @@ async function AuditLogsContent({
       : {}),
   };
 
-  // ==========================================
-  // 3. MENGAMBIL DATA AUDIT LOG
-  // ==========================================
-
+  // MENGAMBIL DATA AUDIT LOG
   const auditLogs = await prisma.auditLog.findMany({
     where,
     orderBy: {
@@ -126,10 +118,7 @@ async function AuditLogsContent({
     },
   });
 
-  // ==========================================
-  // 4. STATISTIK AUDIT LOG
-  // ==========================================
-
+  // STATISTIK AUDIT LOG
   const totalLogs = await prisma.auditLog.count();
 
   const todayStart = new Date();
@@ -143,10 +132,7 @@ async function AuditLogsContent({
     },
   });
 
-  // ==========================================
-  // 5. LABEL AKTIVITAS
-  // ==========================================
-
+  // LABEL AKTIVITAS
   const actionLabels: Record<string, string> = {
     CREATE: "Membuat Data",
     UPDATE: "Mengubah Data",
@@ -154,10 +140,6 @@ async function AuditLogsContent({
     ACTIVATE: "Mengaktifkan Akun",
     DEACTIVATE: "Menonaktifkan Akun",
   };
-
-  // ==========================================
-  // 6. TAMPILAN HALAMAN AUDIT LOG
-  // ==========================================
 
   return (
     <div className="space-y-6">
@@ -214,29 +196,12 @@ async function AuditLogsContent({
           defaultValue={actionFilter}
           className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm text-slate-700 outline-none transition focus:border-blue-500"
         >
-          <option value="">
-            Semua Aktivitas
-          </option>
-
-          <option value="CREATE">
-            Membuat Data
-          </option>
-
-          <option value="UPDATE">
-            Mengubah Data
-          </option>
-
-          <option value="DELETE">
-            Menghapus Data
-          </option>
-
-          <option value="ACTIVATE">
-            Mengaktifkan Akun
-          </option>
-
-          <option value="DEACTIVATE">
-            Menonaktifkan Akun
-          </option>
+          <option value="">Semua Aktivitas</option>
+          <option value="CREATE">Membuat Data</option>
+          <option value="UPDATE">Mengubah Data</option>
+          <option value="DELETE">Menghapus Data</option>
+          <option value="ACTIVATE">Mengaktifkan Akun</option>
+          <option value="DEACTIVATE">Menonaktifkan Akun</option>
         </select>
 
         <button
@@ -283,7 +248,7 @@ async function AuditLogsContent({
               {auditLogs.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={5}
+                    colSpan={6}
                     className="px-5 py-10 text-center text-slate-500"
                   >
                     Tidak ada aktivitas yang ditemukan.
@@ -330,13 +295,15 @@ async function AuditLogsContent({
                     <td className="max-w-48 truncate px-5 py-4 font-mono text-xs text-slate-500">
                       {log.entityId}
                     </td>
+
+                    {/* DETAIL */}
                     <td className="px-5 py-4">
-                    <Link
+                      <Link
                         href={`/dashboard/audit-logs/${log.id}`}
                         className="inline-flex items-center rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
-                    >
+                      >
                         Lihat Detail
-                    </Link>
+                      </Link>
                     </td>
                   </tr>
                 ))
@@ -348,10 +315,6 @@ async function AuditLogsContent({
     </div>
   );
 }
-
-// ==========================================
-// 7. HALAMAN UTAMA DENGAN SUSPENSE
-// ==========================================
 
 export default function AuditLogsPage({
   searchParams,

@@ -1,4 +1,3 @@
-
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
@@ -14,8 +13,28 @@ async function UserList() {
 
   const session = await auth();
 
-  // Hanya ADMIN yang boleh mengakses halaman ini
-  if (!session?.user || session.user.role !== "WAKASEK_SARPRAS") {
+  if (!session?.user?.id) {
+    redirect("/login");
+  }
+
+  const currentUser = await prisma.user.findUnique({
+    where: {
+      id: session.user.id,
+    },
+    select: {
+      role: true,
+      isActive: true,
+      deletedAt: true,
+    },
+  });
+
+  // Hanya WAKASEK_SARPRAS yang boleh mengelola pengguna.
+  if (
+    !currentUser ||
+    currentUser.role !== "WAKASEK_SARPRAS" ||
+    !currentUser.isActive ||
+    currentUser.deletedAt !== null
+  ) {
     redirect("/dashboard");
   }
 
@@ -46,7 +65,7 @@ async function UserList() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-sm font-medium text-blue-700">
-            ADMINISTRASI
+            MANAJEMEN SISTEM
           </p>
 
           <h1 className="mt-2 text-2xl font-bold text-slate-900">

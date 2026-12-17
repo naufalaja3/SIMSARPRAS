@@ -1,5 +1,6 @@
 
 import { Suspense } from "react";
+import DeleteBuildingForm from "./delete-building-form";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -44,7 +45,7 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
 
   if (
     !currentUser ||
-    !["ADMIN", "SARPRAS"].includes(currentUser.role) ||
+    currentUser.role !== "WAKASEK_SARPRAS" ||
     !currentUser.isActive ||
     currentUser.deletedAt !== null
   ) {
@@ -95,7 +96,8 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
   const errorMessages: Record<string, string> = {
     invalid: "Permintaan tidak valid.",
     notfound: "Data gedung tidak ditemukan.",
-    hasrooms: "Gedung tidak dapat dihapus karena masih memiliki ruangan.",
+    hasrooms:
+      "Gedung tidak dapat dihapus karena masih memiliki ruangan.",
     deletefailed: "Gagal menghapus gedung. Silakan coba kembali.",
   };
 
@@ -179,10 +181,7 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
       <div className="rounded-xl border border-gray-200 bg-white">
         {/* Search */}
         <div className="border-b border-gray-200 p-5">
-          <form
-            method="GET"
-            className="flex flex-col gap-3 sm:flex-row"
-          >
+          <form method="GET" className="flex flex-col gap-3 sm:flex-row">
             <div className="relative flex-1">
               <Search
                 size={18}
@@ -278,21 +277,10 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
                           Edit
                         </Link>
 
-                        <form action={deleteBuilding}>
-                          <input
-                            type="hidden"
-                            name="id"
-                            value={building.id}
-                          />
-
-                          <button
-                            type="submit"
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 transition hover:bg-red-50"
-                          >
-                            <Trash2 size={14} />
-                            Hapus
-                          </button>
-                        </form>
+                        <DeleteBuildingForm
+                          buildingId={building.id}
+                          buildingName={building.name}
+                        />
                       </div>
                     </td>
                   </tr>

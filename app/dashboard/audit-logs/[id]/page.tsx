@@ -32,7 +32,7 @@ async function AuditLogDetailContent({
     redirect("/login");
   }
 
-  // Memastikan hanya Admin aktif yang dapat mengakses halaman
+  // Memastikan hanya Wakasek Sarpras aktif yang dapat mengakses
   const currentUser = await prisma.user.findUnique({
     where: {
       id: session.user.id,
@@ -46,7 +46,7 @@ async function AuditLogDetailContent({
 
   if (
     !currentUser ||
-    currentUser.role !== "ADMIN" ||
+    currentUser.role !== "WAKASEK_SARPRAS" ||
     !currentUser.isActive ||
     currentUser.deletedAt !== null
   ) {

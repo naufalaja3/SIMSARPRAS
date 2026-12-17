@@ -13,6 +13,10 @@ export type AssetManagementUnit =
   | "LABORATORIUM"
   | "TU";
 
+// ==========================================
+// AUTHENTICATED ASSET USER
+// ==========================================
+
 export async function requireAssetUser() {
   const session = await auth();
 
@@ -57,6 +61,10 @@ export async function requireAssetUser() {
   };
 }
 
+// ==========================================
+// MANAGEMENT UNIT
+// ==========================================
+
 export function getManagedUnit(
   role: AppUserRole
 ): AssetManagementUnit | null {
@@ -72,18 +80,10 @@ export function getManagedUnit(
   }
 }
 
-/**
- * Membuat filter inventaris berdasarkan role pengguna.
- *
- * Wakasek:
- * - Semua barang, termasuk barang tanpa lokasi.
- *
- * Kepala Lab:
- * - Barang dengan penempatan aktif di ruangan laboratorium.
- *
- * Kepala TU:
- * - Barang dengan penempatan aktif di ruangan TU.
- */
+// ==========================================
+// ASSET ACCESS SCOPE
+// ==========================================
+
 export function getAssetScopeWhere(role: AppUserRole) {
   const managedUnit = getManagedUnit(role);
 
@@ -103,9 +103,10 @@ export function getAssetScopeWhere(role: AppUserRole) {
   };
 }
 
-/**
- * Memastikan pengguna memiliki akses ke barang tertentu.
- */
+// ==========================================
+// CHECK ASSET OWNERSHIP
+// ==========================================
+
 export async function requireAssetOwnership(
   assetId: string,
   role: AppUserRole
@@ -131,13 +132,10 @@ export async function requireAssetOwnership(
   return asset;
 }
 
-/**
- * Memastikan ruangan tujuan sesuai kewenangan pengguna.
- *
- * Wakasek boleh memilih semua unit.
- * Kepala Lab hanya boleh memilih ruangan laboratorium.
- * Kepala TU hanya boleh memilih ruangan TU.
- */
+// ==========================================
+// CHECK ROOM ACCESS
+// ==========================================
+
 export async function requireAssetRoomAccess(
   roomId: string,
   buildingId: string,

@@ -37,7 +37,7 @@ async function EditBuildingContent({
 
   if (
     !user ||
-    !["ADMIN", "SARPRAS"].includes(user.role) ||
+    user.role !== "WAKASEK_SARPRAS" ||
     !user.isActive ||
     user.deletedAt !== null
   ) {
@@ -51,7 +51,9 @@ async function EditBuildingContent({
     where: { id },
   });
 
-  if (!building) notFound();
+  if (!building) {
+    notFound();
+  }
 
   const errorMessages: Record<string, string> = {
     required: "Nama gedung dan kode wajib diisi.",
@@ -94,12 +96,17 @@ async function EditBuildingContent({
         action={updateBuilding}
         className="space-y-6 rounded-xl border border-gray-200 bg-white p-6"
       >
-        <input type="hidden" name="id" value={building.id} />
+        <input
+          type="hidden"
+          name="id"
+          value={building.id}
+        />
 
         <div className="flex items-center gap-3 border-b border-gray-200 pb-4">
           <div className="rounded-lg bg-blue-50 p-3 text-blue-600">
             <Building2 size={22} />
           </div>
+
           <div>
             <h2 className="font-semibold text-gray-900">
               Informasi Gedung
@@ -111,9 +118,13 @@ async function EditBuildingContent({
         </div>
 
         <div className="space-y-2">
-          <label htmlFor="name" className="block text-sm font-medium text-gray-700">
+          <label
+            htmlFor="name"
+            className="block text-sm font-medium text-gray-700"
+          >
             Nama Gedung <span className="text-red-500">*</span>
           </label>
+
           <input
             id="name"
             name="name"
@@ -125,9 +136,13 @@ async function EditBuildingContent({
         </div>
 
         <div className="space-y-2">
-          <label htmlFor="code" className="block text-sm font-medium text-gray-700">
+          <label
+            htmlFor="code"
+            className="block text-sm font-medium text-gray-700"
+          >
             Kode Gedung <span className="text-red-500">*</span>
           </label>
+
           <input
             id="code"
             name="code"
@@ -139,9 +154,13 @@ async function EditBuildingContent({
         </div>
 
         <div className="space-y-2">
-          <label htmlFor="description" className="block text-sm font-medium text-gray-700">
+          <label
+            htmlFor="description"
+            className="block text-sm font-medium text-gray-700"
+          >
             Deskripsi
           </label>
+
           <textarea
             id="description"
             name="description"
@@ -172,9 +191,17 @@ async function EditBuildingContent({
   );
 }
 
-export default function EditBuildingPage(props: EditBuildingPageProps) {
+export default function EditBuildingPage(
+  props: EditBuildingPageProps
+) {
   return (
-    <Suspense fallback={<div className="p-6 text-sm text-gray-500">Memuat formulir...</div>}>
+    <Suspense
+      fallback={
+        <div className="p-6 text-sm text-gray-500">
+          Memuat formulir...
+        </div>
+      }
+    >
       <EditBuildingContent {...props} />
     </Suspense>
   );

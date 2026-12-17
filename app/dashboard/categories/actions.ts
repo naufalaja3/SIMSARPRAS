@@ -6,7 +6,7 @@ import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
 import { createAuditLog } from "@/src/lib/audit-log";
 
-async function requireAdmin() {
+async function requireWakasekSarpras() {
   const session = await auth();
 
   if (!session?.user?.id) {
@@ -27,7 +27,7 @@ async function requireAdmin() {
 
   if (
     !user ||
-    user.role !== "ADMIN" ||
+    user.role !== "WAKASEK_SARPRAS" ||
     !user.isActive ||
     user.deletedAt !== null
   ) {
@@ -38,7 +38,7 @@ async function requireAdmin() {
 }
 
 export async function createCategory(formData: FormData) {
-  const user = await requireAdmin();
+  const user = await requireWakasekSarpras();
 
   const name = String(formData.get("name") ?? "").trim();
   const code = String(formData.get("code") ?? "")
@@ -89,7 +89,7 @@ export async function createCategory(formData: FormData) {
 }
 
 export async function updateCategory(formData: FormData) {
-  const user = await requireAdmin();
+  const user = await requireWakasekSarpras();
 
   const id = String(formData.get("id") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim();
@@ -168,7 +168,7 @@ export async function updateCategory(formData: FormData) {
 }
 
 export async function deleteCategory(formData: FormData) {
-  const user = await requireAdmin();
+  const user = await requireWakasekSarpras();
 
   const id = String(formData.get("id") ?? "").trim();
 

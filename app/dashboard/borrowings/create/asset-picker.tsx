@@ -210,11 +210,17 @@ export default function AssetPicker({ assets }: AssetPickerProps) {
                     </p>
 
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                      <span className="rounded-md bg-gray-100 px-2 py-1 text-gray-600">
-                        Kondisi:{" "}
-                        {conditionLabels[asset.condition] ??
-                          asset.condition}
-                      </span>
+                      {isQuantityAsset ? (
+                        <span className="rounded-md bg-green-100 px-2 py-1 text-green-700">
+                          Stok yang dipinjam: kondisi baik
+                        </span>
+                      ) : (
+                        <span className="rounded-md bg-gray-100 px-2 py-1 text-gray-600">
+                          Kondisi:{" "}
+                          {conditionLabels[asset.condition] ??
+                            asset.condition}
+                        </span>
+                      )}
 
                       <span className="rounded-md bg-green-100 px-2 py-1 font-medium text-green-700">
                         Tersedia: {asset.availableQuantity} unit
@@ -338,8 +344,8 @@ export default function AssetPicker({ assets }: AssetPickerProps) {
       <p className="text-xs leading-relaxed text-gray-500">
         Barang individual hanya dapat dipinjam satu unit per aset.
         Untuk barang berdasarkan jumlah, tentukan jumlah unit yang
-        dibutuhkan. Stok akan diperbarui setelah transaksi berhasil
-        disimpan.
+        dibutuhkan. Peminjaman hanya menggunakan stok dalam kondisi
+        baik. Stok akan diperbarui setelah transaksi berhasil disimpan.
       </p>
     </div>
   );

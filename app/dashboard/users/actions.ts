@@ -1,4 +1,3 @@
-
 "use server";
 
 import { auth } from "../../../src/auth";
@@ -8,13 +7,17 @@ import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
-const allowedRoles = ["ADMIN", "SARPRAS", "TEACHER", "PRINCIPAL"] as const;
+const allowedRoles = [
+  "WAKASEK_SARPRAS",
+  "KEPALA_LAB",
+  "KEPALA_TU",
+] as const;
 
 // ==========================================
-// HELPER: VALIDASI ADMIN
+// HELPER: VALIDASI WAKASEK SARPRAS
 // ==========================================
 
-async function requireAdmin() {
+async function requireWakasekSarpras() {
   const session = await auth();
 
   if (!session?.user?.id) {
@@ -34,14 +37,35 @@ async function requireAdmin() {
 
   if (
     !currentUser ||
-    currentUser.role !== "ADMIN" ||
+    currentUser.role !== "WAKASEK_SARPRAS" ||
     !currentUser.isActive ||
     currentUser.deletedAt !== null
   ) {
-    redirect("/login");
+    redirect("/dashboard");
   }
 
   return session;
+}
+
+// ==========================================
+// HELPER: PERLINDUNGAN WAKASEK TERAKHIR
+// ==========================================
+
+async function hasAnotherActiveWakasek(
+  excludeUserId: string
+) {
+  const activeWakasekCount = await prisma.user.count({
+    where: {
+      role: "WAKASEK_SARPRAS",
+      isActive: true,
+      deletedAt: null,
+      id: {
+        not: excludeUserId,
+      },
+    },
+  });
+
+  return activeWakasekCount > 0;
 }
 
 // ==========================================
@@ -49,7 +73,7 @@ async function requireAdmin() {
 // ==========================================
 
 export async function createUser(formData: FormData) {
-  const session = await requireAdmin();
+  const session = await requireWakasekSarpras();
 
   const name = String(formData.get("name") ?? "").trim();
   const username = String(formData.get("username") ?? "").trim();
@@ -114,7 +138,6 @@ export async function createUser(formData: FormData) {
     throw error;
   }
 
-  // Catat aktivitas pembuatan pengguna
   await createAuditLog({
     userId: session.user.id,
     action: "CREATE",
@@ -138,10 +161,8 @@ export async function createUser(formData: FormData) {
 // UPDATE USER
 // ==========================================
 
-
 export async function updateUser(formData: FormData) {
-  // Validasi ADMIN dan ambil session
-  const session = await requireAdmin();
+  const session = await requireWakasekSarpras();
 
   const id = String(formData.get("id") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim();
@@ -180,7 +201,6 @@ export async function updateUser(formData: FormData) {
     redirect(`${errorUrl}password`);
   }
 
-  // Ambil data pengguna sebelum perubahan
   const existingUser = await prisma.user.findFirst({
     where: {
       id,
@@ -200,7 +220,19 @@ export async function updateUser(formData: FormData) {
     redirect("/dashboard/users?error=notfound");
   }
 
-  // Siapkan data terbaru
+  // Cegah perubahan role Wakasek aktif terakhir.
+  if (
+    existingUser.role === "WAKASEK_SARPRAS" &&
+    existingUser.isActive &&
+    role !== "WAKASEK_SARPRAS"
+  ) {
+    const hasAnotherWakasek = await hasAnotherActiveWakasek(id);
+
+    if (!hasAnotherWakasek) {
+      redirect(`${errorUrl}lastadmin`);
+    }
+  }
+
   const data = {
     name,
     username,
@@ -212,7 +244,6 @@ export async function updateUser(formData: FormData) {
   };
 
   try {
-    // Perbarui pengguna dan ambil data setelah perubahan
     const updatedUser = await prisma.user.update({
       where: { id },
       data,
@@ -226,13 +257,11 @@ export async function updateUser(formData: FormData) {
       },
     });
 
-    // Catat aktivitas UPDATE USER
     await createAuditLog({
       userId: session.user.id,
       action: "UPDATE",
       entityType: "USER",
       entityId: updatedUser.id,
-
       oldValues: {
         name: existingUser.name,
         username: existingUser.username,
@@ -240,7 +269,6 @@ export async function updateUser(formData: FormData) {
         role: existingUser.role,
         isActive: existingUser.isActive,
       },
-
       newValues: {
         name: updatedUser.name,
         username: updatedUser.username,
@@ -268,14 +296,12 @@ export async function updateUser(formData: FormData) {
   redirect("/dashboard/users?success=updated");
 }
 
-
 // ==========================================
 // UPDATE USER STATUS
 // ==========================================
 
-
 export async function updateUserStatus(formData: FormData) {
-  const session = await requireAdmin();
+  const session = await requireWakasekSarpras();
 
   const id = String(formData.get("id") ?? "").trim();
   const isActiveValue = String(formData.get("isActive") ?? "");
@@ -286,12 +312,11 @@ export async function updateUserStatus(formData: FormData) {
 
   const isActive = isActiveValue === "true";
 
-  // ADMIN tidak boleh menonaktifkan akun sendiri
+  // Wakasek tidak boleh menonaktifkan akun sendiri.
   if (!isActive && id === session.user.id) {
     redirect("/dashboard/users?error=self");
   }
 
-  // Ambil data pengguna sebelum perubahan
   const targetUser = await prisma.user.findFirst({
     where: {
       id,
@@ -308,33 +333,25 @@ export async function updateUserStatus(formData: FormData) {
     redirect("/dashboard/users?error=notfound");
   }
 
-  // Cegah penonaktifan ADMIN terakhir
+  // Cegah penonaktifan Wakasek aktif terakhir.
   if (
     !isActive &&
     targetUser.isActive &&
-    targetUser.role === "ADMIN"
+    targetUser.role === "WAKASEK_SARPRAS"
   ) {
-    const activeAdminCount = await prisma.user.count({
-      where: {
-        role: "ADMIN",
-        isActive: true,
-        deletedAt: null,
-      },
-    });
+    const hasAnotherWakasek = await hasAnotherActiveWakasek(id);
 
-    if (activeAdminCount <= 1) {
+    if (!hasAnotherWakasek) {
       redirect("/dashboard/users?error=lastadmin");
     }
   }
 
-  // Hindari mencatat aktivitas jika status tidak berubah
   if (targetUser.isActive === isActive) {
     redirect(
       `/dashboard/users?success=${isActive ? "activated" : "deactivated"}`
     );
   }
 
-  // Perbarui status pengguna
   const updatedUser = await prisma.user.update({
     where: { id },
     data: {
@@ -346,17 +363,14 @@ export async function updateUserStatus(formData: FormData) {
     },
   });
 
-  // Catat aktivitas perubahan status
   await createAuditLog({
     userId: session.user.id,
     action: isActive ? "ACTIVATE" : "DEACTIVATE",
     entityType: "USER",
     entityId: updatedUser.id,
-
     oldValues: {
       isActive: targetUser.isActive,
     },
-
     newValues: {
       isActive: updatedUser.isActive,
     },
@@ -369,14 +383,12 @@ export async function updateUserStatus(formData: FormData) {
   );
 }
 
-
 // ==========================================
 // DELETE USER (SOFT DELETE)
 // ==========================================
 
-
 export async function deleteUser(formData: FormData) {
-  const session = await requireAdmin();
+  const session = await requireWakasekSarpras();
 
   const id = String(formData.get("id") ?? "").trim();
 
@@ -388,7 +400,6 @@ export async function deleteUser(formData: FormData) {
     redirect("/dashboard/users?error=self");
   }
 
-  // Ambil data pengguna sebelum dihapus
   const targetUser = await prisma.user.findFirst({
     where: {
       id,
@@ -408,25 +419,18 @@ export async function deleteUser(formData: FormData) {
     redirect("/dashboard/users?error=notfound");
   }
 
-  // Pastikan masih ada minimal satu ADMIN aktif
+  // Pastikan masih ada Wakasek aktif lainnya.
   if (
-    targetUser.role === "ADMIN" &&
+    targetUser.role === "WAKASEK_SARPRAS" &&
     targetUser.isActive
   ) {
-    const activeAdminCount = await prisma.user.count({
-      where: {
-        role: "ADMIN",
-        isActive: true,
-        deletedAt: null,
-      },
-    });
+    const hasAnotherWakasek = await hasAnotherActiveWakasek(id);
 
-    if (activeAdminCount <= 1) {
+    if (!hasAnotherWakasek) {
       redirect("/dashboard/users?error=lastadmin");
     }
   }
 
-  // Proses Soft Delete
   const deletedAt = new Date();
 
   const deletedUser = await prisma.user.update({
@@ -442,7 +446,6 @@ export async function deleteUser(formData: FormData) {
     },
   });
 
-  // Catat aktivitas ke Audit Log
   await createAuditLog({
     userId: session.user.id,
     action: "DELETE",
@@ -469,4 +472,3 @@ export async function deleteUser(formData: FormData) {
 
   redirect("/dashboard/users?success=deleted");
 }
-

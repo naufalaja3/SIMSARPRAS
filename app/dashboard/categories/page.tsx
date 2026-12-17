@@ -37,13 +37,13 @@ async function CategoriesContent({
   });
 
   if (
-    !currentUser ||
-    currentUser.role !== "ADMIN" ||
-    !currentUser.isActive ||
-    currentUser.deletedAt !== null
-  ) {
-    redirect("/dashboard");
-  }
+  !currentUser ||
+  currentUser.role !== "WAKASEK_SARPRAS" ||
+  !currentUser.isActive ||
+  currentUser.deletedAt !== null
+) {
+  redirect("/dashboard");
+}
 
   const params = await searchParams;
 

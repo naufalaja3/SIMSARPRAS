@@ -1,3 +1,4 @@
+
 import { connection } from "next/server";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -38,7 +39,7 @@ async function CreateCategoryContent({
 
   if (
     !currentUser ||
-    currentUser.role !== "ADMIN" ||
+    currentUser.role !== "WAKASEK_SARPRAS" ||
     !currentUser.isActive ||
     currentUser.deletedAt !== null
   ) {

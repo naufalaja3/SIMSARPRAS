@@ -1,26 +1,29 @@
 
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
-  ClipboardList,
-  User,
   CalendarDays,
+  ClipboardList,
   Package,
-  FileText,
-  CheckCircle,
+  User,
   Clock,
-  XCircle,
+  CheckCircle2,
   AlertCircle,
 } from "lucide-react";
 
-import { requireAssetUser, getAssetScopeWhere } from "@/src/lib/asset-access";
 import { prisma } from "@/src/lib/prisma";
-import BorrowingReturn from "./borrowing-return";
+import {
+  requireAssetUser,
+  getAssetScopeWhere,
+} from "@/src/lib/asset-access";
+import { updateOverdueBorrowings } from "@/src/lib/borrowing-overdue";
 
-type BorrowingDetailPageProps = {
+import BorrowingReturn from "./borrowing-return";
+import BorrowingCancel from "./borrowing-cancel";
+
+type PageProps = {
   params: Promise<{ id: string }>;
   searchParams: Promise<{
     success?: string;
@@ -28,74 +31,125 @@ type BorrowingDetailPageProps = {
   }>;
 };
 
-const statusLabels: Record<string, string> = {
-  PENDING: "Menunggu Persetujuan",
-  APPROVED: "Disetujui",
-  BORROWED: "Sedang Dipinjam",
-  RETURNED: "Sudah Dikembalikan",
-  REJECTED: "Ditolak",
-  CANCELLED: "Dibatalkan",
-  OVERDUE: "Terlambat",
-};
+function formatDate(date: Date | null | undefined) {
+  if (!date) return "-";
 
-const statusColors: Record<string, string> = {
-  PENDING: "bg-yellow-100 text-yellow-700",
-  APPROVED: "bg-blue-100 text-blue-700",
-  BORROWED: "bg-purple-100 text-purple-700",
-  RETURNED: "bg-green-100 text-green-700",
-  REJECTED: "bg-red-100 text-red-700",
-  CANCELLED: "bg-gray-100 text-gray-700",
-  OVERDUE: "bg-orange-100 text-orange-700",
-};
-
-const conditionLabels: Record<string, string> = {
-  GOOD: "Baik",
-  MINOR_DAMAGE: "Rusak Ringan",
-  MAJOR_DAMAGE: "Rusak Berat",
-};
-
-function formatDate(date: Date) {
-  return new Date(date).toLocaleDateString("id-ID", {
+  return new Intl.DateTimeFormat("id-ID", {
     day: "2-digit",
     month: "long",
     year: "numeric",
-  });
+  }).format(date);
 }
 
-function formatDateTime(date: Date) {
-  return new Date(date).toLocaleString("id-ID", {
+function formatDateTime(date: Date | null | undefined) {
+  if (!date) return "-";
+
+  return new Intl.DateTimeFormat("id-ID", {
     day: "2-digit",
     month: "long",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-  });
+  }).format(date);
 }
 
-const successMessages: Record<string, string> = {
-  created: "Transaksi peminjaman berhasil dicatat. Stok barang sudah diperbarui.",
-  returned: "Pengembalian barang berhasil dicatat dan stok sudah diperbarui.",
-};
+function formatNumber(value: number) {
+  return new Intl.NumberFormat("id-ID").format(value);
+}
 
-const errorMessages: Record<string, string> = {
-  item_not_found: "Barang tidak ditemukan atau berada di luar unit pengelolaan akun ini.",
-  invalid_quantity: "Jumlah pengembalian tidak valid.",
-  already_returned: "Data pengembalian sudah berubah. Muat ulang halaman dan periksa kembali.",
-  stock_invalid: "Stok barang yang tercatat tidak sesuai. Silakan periksa data aset.",
-  return_failed: "Pengembalian gagal diproses. Silakan coba kembali.",
-};
+function getStatusLabel(status: string) {
+  const labels: Record<string, string> = {
+    PENDING: "Menunggu Persetujuan",
+    APPROVED: "Disetujui",
+    BORROWED: "Sedang Dipinjam",
+    RETURNED: "Dikembalikan",
+    REJECTED: "Ditolak",
+    CANCELLED: "Dibatalkan",
+    OVERDUE: "Terlambat",
+  };
+
+  return labels[status] ?? status;
+}
+
+function getStatusStyle(status: string) {
+  const styles: Record<string, string> = {
+    PENDING: "bg-yellow-100 text-yellow-800",
+    APPROVED: "bg-blue-100 text-blue-800",
+    BORROWED: "bg-blue-100 text-blue-800",
+    RETURNED: "bg-green-100 text-green-800",
+    REJECTED: "bg-red-100 text-red-800",
+    CANCELLED: "bg-gray-100 text-gray-700",
+    OVERDUE: "bg-red-100 text-red-800",
+  };
+
+  return styles[status] ?? "bg-gray-100 text-gray-700";
+}
+
+function getConditionLabel(condition: string | null | undefined) {
+  if (!condition) return "-";
+
+  const labels: Record<string, string> = {
+    GOOD: "Baik",
+    MINOR_DAMAGE: "Rusak Ringan",
+    MAJOR_DAMAGE: "Rusak Berat",
+  };
+
+  return labels[condition] ?? condition;
+}
+
+function getConditionStyle(condition: string | null | undefined) {
+  const styles: Record<string, string> = {
+    GOOD: "bg-green-100 text-green-800",
+    MINOR_DAMAGE: "bg-yellow-100 text-yellow-800",
+    MAJOR_DAMAGE: "bg-red-100 text-red-800",
+  };
+
+  return styles[condition ?? ""] ?? "bg-gray-100 text-gray-700";
+}
+
+function getSuccessMessage(success?: string) {
+  const messages: Record<string, string> = {
+    created: "Peminjaman berhasil dibuat.",
+    returned: "Pengembalian barang berhasil dicatat.",
+    cancelled:
+      "Peminjaman berhasil dibatalkan. Seluruh stok telah dikembalikan.",
+  };
+
+  return success ? messages[success] : undefined;
+}
+
+function getErrorMessage(error?: string) {
+  const messages: Record<string, string> = {
+    item_not_found: "Barang peminjaman tidak ditemukan.",
+    invalid_quantity: "Jumlah pengembalian tidak valid.",
+    already_returned: "Barang tersebut sudah dikembalikan.",
+    stock_invalid: "Stok barang tidak valid. Periksa kembali data stok.",
+    return_failed: "Pengembalian barang gagal diproses.",
+    not_found: "Data peminjaman tidak ditemukan.",
+    cancel_not_allowed:
+      "Peminjaman tidak dapat dibatalkan. Pastikan belum ada barang yang dikembalikan.",
+    cancel_failed: "Pembatalan peminjaman gagal diproses.",
+  };
+
+  return error ? messages[error] : undefined;
+}
 
 async function BorrowingDetailContent({
   params,
   searchParams,
-}: BorrowingDetailPageProps) {
+}: PageProps) {
   await connection();
 
-  const user = await requireAssetUser();
   const { id } = await params;
   const query = await searchParams;
 
-  const borrowingScope = getAssetScopeWhere(user.role);
+  const user = await requireAssetUser();
+
+  // Periksa keterlambatan berdasarkan tanggal WIB.
+  // Pemeriksaan mengikuti unit yang boleh dikelola pengguna.
+  await updateOverdueBorrowings(user.id, user.role);
+
+  const scopeWhere = getAssetScopeWhere(user.role);
 
   const borrowing = await prisma.borrowing.findFirst({
     where: {
@@ -103,7 +157,7 @@ async function BorrowingDetailContent({
       items: {
         some: {
           asset: {
-            ...borrowingScope,
+            is: scopeWhere,
           },
         },
       },
@@ -114,11 +168,11 @@ async function BorrowingDetailContent({
           id: true,
           name: true,
           username: true,
-          email: true,
         },
       },
       approver: {
         select: {
+          id: true,
           name: true,
         },
       },
@@ -129,23 +183,25 @@ async function BorrowingDetailContent({
         },
       },
       items: {
+        where: {
+          asset: {
+            is: scopeWhere,
+          },
+        },
         include: {
           asset: {
             select: {
               id: true,
               assetCode: true,
               name: true,
-              brand: true,
-              model: true,
               trackingType: true,
-              condition: true,
-              status: true,
+              quantity: true,
+              availableQuantity: true,
+              borrowedQuantity: true,
+              damagedQuantity: true,
+              maintenanceQuantity: true,
+              disposedQuantity: true,
             },
-          },
-        },
-        orderBy: {
-          asset: {
-            name: "asc",
           },
         },
       },
@@ -153,314 +209,385 @@ async function BorrowingDetailContent({
   });
 
   if (!borrowing) {
-    notFound();
+    return (
+      <div className="rounded-xl border border-gray-200 bg-white p-8 text-center">
+        <h2 className="font-semibold text-gray-900">
+          Peminjaman tidak ditemukan
+        </h2>
+
+        <p className="mt-2 text-sm text-gray-500">
+          Data peminjaman tidak tersedia atau tidak dapat diakses.
+        </p>
+
+        <Link
+          href="/dashboard/borrowings"
+          className="mt-5 inline-flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800"
+        >
+          <ArrowLeft size={16} />
+          Kembali
+        </Link>
+      </div>
+    );
   }
 
-  const isPending = borrowing.status === "PENDING";
-  const isApproved = borrowing.status === "APPROVED";
+  const itemIds = borrowing.items.map((item) => item.id);
+
+  const returnHistory =
+    itemIds.length > 0
+      ? await prisma.auditLog.findMany({
+          where: {
+            entityType: "BORROWING_ITEM",
+            entityId: {
+              in: itemIds,
+            },
+            action: "RETURN",
+          },
+          include: {
+            user: {
+              select: {
+                name: true,
+              },
+            },
+          },
+          orderBy: {
+            createdAt: "desc",
+          },
+        })
+      : [];
+
   const isBorrowed = borrowing.status === "BORROWED";
-  const isReturned = borrowing.status === "RETURNED";
-  const isRejected = borrowing.status === "REJECTED";
-  const isCancelled = borrowing.status === "CANCELLED";
   const isOverdue = borrowing.status === "OVERDUE";
 
-  const canReturnItems =
-    isBorrowed || isOverdue;
+  const canReturnItems = isBorrowed || isOverdue;
+
+  const hasAnyReturnedItem = borrowing.items.some(
+    (item) => item.returnedQuantity > 0
+  );
+
+  const canCancelBorrowing =
+    canReturnItems && !hasAnyReturnedItem;
 
   const unreturnedItems = borrowing.items
-    .filter((item) => item.returnedQuantity < item.quantity)
     .map((item) => ({
       id: item.id,
-      assetCode: item.asset.assetCode,
+      assetId: item.assetId,
       name: item.asset.name,
+      assetCode: item.asset.assetCode,
       trackingType: item.asset.trackingType,
       quantity: item.quantity,
       returnedQuantity: item.returnedQuantity,
+      remainingQuantity: Math.max(
+        0,
+        item.quantity - item.returnedQuantity
+      ),
       conditionBefore: item.conditionBefore,
-    }));
+    }))
+    .filter((item) => item.remainingQuantity > 0);
+
+  const successMessage = getSuccessMessage(query.success);
+  const errorMessage = getErrorMessage(query.error);
 
   const totalQuantity = borrowing.items.reduce(
     (total, item) => total + item.quantity,
     0
   );
 
-  const returnedQuantity = borrowing.items.reduce(
+  const totalReturned = borrowing.items.reduce(
     (total, item) => total + item.returnedQuantity,
     0
   );
 
-  const successMessage = query.success
-    ? successMessages[query.success]
-    : null;
-
-  const errorMessage = query.error
-    ? errorMessages[query.error]
-    : null;
+  const totalRemaining = Math.max(
+    0,
+    totalQuantity - totalReturned
+  );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-10">
+      {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+        <div className="flex items-start gap-3">
           <Link
             href="/dashboard/borrowings"
-            className="mb-3 inline-flex items-center gap-2 text-sm text-gray-500 hover:text-gray-900"
+            className="mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-700 transition hover:bg-gray-50"
           >
-            <ArrowLeft size={16} />
-            Kembali ke Peminjaman
+            <ArrowLeft size={18} />
           </Link>
 
-          <h1 className="text-2xl font-bold text-gray-900">
-            Detail Peminjaman
-          </h1>
-
-          <p className="mt-1 text-sm text-gray-500">
-            Informasi transaksi dan riwayat pengembalian barang.
-          </p>
+          <div>
+            <h1 className="text-xl font-bold text-gray-900 sm:text-2xl">
+              Detail Peminjaman
+            </h1>
+            <p className="mt-1 text-sm text-gray-500">
+              Informasi lengkap transaksi peminjaman barang.
+            </p>
+          </div>
         </div>
 
         <span
-          className={`inline-flex w-fit items-center rounded-full px-4 py-2 text-sm font-semibold ${
-            statusColors[borrowing.status] ??
-            "bg-gray-100 text-gray-700"
-          }`}
+          className={`inline-flex w-fit items-center rounded-full px-3 py-1.5 text-xs font-semibold ${getStatusStyle(
+            borrowing.status
+          )}`}
         >
-          {statusLabels[borrowing.status] ?? borrowing.status}
+          {getStatusLabel(borrowing.status)}
         </span>
       </div>
 
+      {/* Notifications */}
       {successMessage && (
-        <div className="flex items-start gap-3 rounded-xl border border-green-200 bg-green-50 p-4">
-          <CheckCircle className="mt-0.5 h-5 w-5 shrink-0 text-green-600" />
-          <p className="text-sm text-green-800">{successMessage}</p>
+        <div className="flex items-start gap-3 rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-800">
+          <CheckCircle2 size={19} className="mt-0.5 shrink-0" />
+          <p>{successMessage}</p>
         </div>
       )}
 
       {errorMessage && (
-        <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
-          <p className="text-sm text-red-800">{errorMessage}</p>
+        <div className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          <AlertCircle size={19} className="mt-0.5 shrink-0" />
+          <p>{errorMessage}</p>
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-          <div className="mb-5 flex items-center gap-3">
-            <div className="rounded-lg bg-blue-50 p-2 text-blue-600">
-              <ClipboardList size={20} />
-            </div>
-            <h2 className="font-semibold text-gray-900">
-              Informasi Peminjaman
-            </h2>
+      {/* Summary */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="rounded-xl border border-gray-200 bg-white p-5">
+          <div className="flex items-center gap-2 text-sm text-gray-500">
+            <Package size={17} />
+            Total Barang
           </div>
+          <p className="mt-2 text-2xl font-bold text-gray-900">
+            {formatNumber(totalQuantity)}
+          </p>
+        </div>
 
-          <div className="space-y-4">
-            <div>
-              <p className="text-sm text-gray-500">Kode Peminjaman</p>
-              <p className="mt-1 font-semibold text-gray-900">
-                {borrowing.borrowingCode}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-gray-500">Tujuan Peminjaman</p>
-              <p className="mt-1 whitespace-pre-wrap text-sm text-gray-900">
-                {borrowing.purpose}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-gray-500">Catatan</p>
-              <p className="mt-1 whitespace-pre-wrap text-sm text-gray-900">
-                {borrowing.notes || "-"}
-              </p>
-            </div>
+        <div className="rounded-xl border border-gray-200 bg-white p-5">
+          <div className="flex items-center gap-2 text-sm text-gray-500">
+            <CheckCircle2 size={17} />
+            Sudah Dikembalikan
           </div>
-        </section>
+          <p className="mt-2 text-2xl font-bold text-green-700">
+            {formatNumber(totalReturned)}
+          </p>
+        </div>
 
-        <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-          <div className="mb-5 flex items-center gap-3">
-            <div className="rounded-lg bg-purple-50 p-2 text-purple-600">
-              <User size={20} />
-            </div>
-            <h2 className="font-semibold text-gray-900">
-              Informasi Peminjam
-            </h2>
+        <div className="rounded-xl border border-gray-200 bg-white p-5">
+          <div className="flex items-center gap-2 text-sm text-gray-500">
+            <Clock size={17} />
+            Belum Dikembalikan
           </div>
-
-          <div className="space-y-4">
-            <div>
-              <p className="text-sm text-gray-500">Nama Peminjam</p>
-              <p className="mt-1 font-semibold text-gray-900">
-                {borrowing.borrowerName || borrowing.borrower?.name || "-"}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-gray-500">Instansi / Kelas</p>
-              <p className="mt-1 text-sm text-gray-900">
-                {borrowing.borrowerInstitution || "-"}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-gray-500">Keterangan Peminjam</p>
-              <p className="mt-1 whitespace-pre-wrap text-sm text-gray-900">
-                {borrowing.borrowerDetails || "-"}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-gray-500">Petugas Pencatat</p>
-              <p className="mt-1 text-sm text-gray-900">
-                {borrowing.recorder?.name || "-"}
-              </p>
-            </div>
-
-            {borrowing.approver && (
-              <div>
-                <p className="text-sm text-gray-500">
-                  Petugas Persetujuan (Riwayat Lama)
-                </p>
-                <p className="mt-1 text-sm text-gray-900">
-                  {borrowing.approver.name}
-                </p>
-              </div>
-            )}
-          </div>
-        </section>
+          <p className="mt-2 text-2xl font-bold text-gray-900">
+            {formatNumber(totalRemaining)}
+          </p>
+        </div>
       </div>
 
-      <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="mb-5 flex items-center gap-3">
-          <div className="rounded-lg bg-green-50 p-2 text-green-600">
-            <CalendarDays size={20} />
-          </div>
+      {/* Borrowing Information */}
+      <section className="rounded-xl border border-gray-200 bg-white p-5">
+        <div className="mb-5 flex items-center gap-2">
+          <ClipboardList size={19} className="text-gray-700" />
           <h2 className="font-semibold text-gray-900">
-            Jadwal Peminjaman
+            Informasi Peminjaman
           </h2>
         </div>
 
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
           <div>
-            <p className="text-sm text-gray-500">Tanggal Peminjaman</p>
+            <p className="text-xs text-gray-500">Kode Peminjaman</p>
+            <p className="mt-1 font-semibold text-gray-900">
+              {borrowing.borrowingCode}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs text-gray-500">Nama Peminjam</p>
             <p className="mt-1 font-medium text-gray-900">
+              {borrowing.borrowerName}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs text-gray-500">Instansi / Kelas</p>
+            <p className="mt-1 font-medium text-gray-900">
+              {borrowing.borrowerInstitution || "-"}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs text-gray-500">Tanggal Peminjaman</p>
+            <p className="mt-1 flex items-center gap-2 font-medium text-gray-900">
+              <CalendarDays size={15} className="text-gray-500" />
               {formatDate(borrowing.borrowDate)}
             </p>
           </div>
 
           <div>
-            <p className="text-sm text-gray-500">Batas Pengembalian</p>
-            <p className="mt-1 font-medium text-gray-900">
+            <p className="text-xs text-gray-500">Batas Pengembalian</p>
+            <p className="mt-1 flex items-center gap-2 font-medium text-gray-900">
+              <CalendarDays size={15} className="text-gray-500" />
               {formatDate(borrowing.expectedReturnDate)}
             </p>
           </div>
+
+          <div>
+            <p className="text-xs text-gray-500">Dicatat Oleh</p>
+            <p className="mt-1 flex items-center gap-2 font-medium text-gray-900">
+              <User size={15} className="text-gray-500" />
+              {borrowing.recorder?.name ?? "-"}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs text-gray-500">Tujuan Peminjaman</p>
+            <p className="mt-1 font-medium text-gray-900">
+              {borrowing.purpose || "-"}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs text-gray-500">Disetujui Oleh</p>
+            <p className="mt-1 font-medium text-gray-900">
+              {borrowing.approver?.name ?? "-"}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs text-gray-500">Detail Peminjam</p>
+            <p className="mt-1 font-medium text-gray-900">
+              {borrowing.borrowerDetails || "-"}
+            </p>
+          </div>
         </div>
-      </section>
 
-      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-gray-200 p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="rounded-lg bg-orange-50 p-2 text-orange-600">
-              <Package size={20} />
-            </div>
-            <div>
-              <h2 className="font-semibold text-gray-900">
-                Daftar Barang yang Dipinjam
-              </h2>
-              <p className="text-sm text-gray-500">
-                {borrowing.items.length} jenis barang
-              </p>
-            </div>
-          </div>
-
-          <div className="text-sm font-medium text-gray-700">
-            Dikembalikan: {returnedQuantity} dari {totalQuantity} unit
-          </div>
-        </div>
-
-        {borrowing.items.length === 0 ? (
-          <div className="p-8 text-center text-sm text-gray-500">
-            Belum ada barang dalam transaksi ini.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-gray-50 text-gray-600">
-                <tr>
-                  <th className="px-5 py-4 font-semibold">Kode Barang</th>
-                  <th className="px-5 py-4 font-semibold">Nama Barang</th>
-                  <th className="px-5 py-4 font-semibold">Jumlah</th>
-                  <th className="px-5 py-4 font-semibold">Dikembalikan</th>
-                  <th className="px-5 py-4 font-semibold">Kondisi Awal</th>
-                  <th className="px-5 py-4 font-semibold">Kondisi Terakhir</th>
-                  <th className="px-5 py-4 font-semibold">Status</th>
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-gray-100">
-                {borrowing.items.map((item) => {
-                  const remaining = item.quantity - item.returnedQuantity;
-                  const fullyReturned = remaining === 0;
-
-                  return (
-                    <tr key={item.id} className="hover:bg-gray-50">
-                      <td className="whitespace-nowrap px-5 py-4 font-medium text-gray-900">
-                        {item.asset.assetCode}
-                      </td>
-
-                      <td className="min-w-48 px-5 py-4">
-                        <p className="font-medium text-gray-900">
-                          {item.asset.name}
-                        </p>
-                        <p className="mt-1 text-xs text-gray-500">
-                          {[item.asset.brand, item.asset.model]
-                            .filter(Boolean)
-                            .join(" ") || "-"}
-                        </p>
-                      </td>
-
-                      <td className="whitespace-nowrap px-5 py-4 text-gray-700">
-                        {item.quantity} unit
-                      </td>
-
-                      <td className="whitespace-nowrap px-5 py-4 text-gray-700">
-                        {item.returnedQuantity} unit
-                      </td>
-
-                      <td className="whitespace-nowrap px-5 py-4 text-gray-700">
-                        {conditionLabels[item.conditionBefore] ??
-                          item.conditionBefore}
-                      </td>
-
-                      <td className="whitespace-nowrap px-5 py-4 text-gray-700">
-                        {item.conditionAfter
-                          ? conditionLabels[item.conditionAfter] ??
-                            item.conditionAfter
-                          : "-"}
-                      </td>
-
-                      <td className="whitespace-nowrap px-5 py-4">
-                        <span
-                          className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                            fullyReturned
-                              ? "bg-green-100 text-green-700"
-                              : "bg-orange-100 text-orange-700"
-                          }`}
-                        >
-                          {fullyReturned
-                            ? "Selesai"
-                            : `${remaining} unit belum kembali`}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        {borrowing.notes && (
+          <div className="mt-5 border-t border-gray-100 pt-4">
+            <p className="text-xs text-gray-500">Catatan</p>
+            <p className="mt-1 whitespace-pre-wrap text-sm text-gray-800">
+              {borrowing.notes}
+            </p>
           </div>
         )}
       </section>
 
+      {/* Borrowing Items */}
+      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+        <div className="border-b border-gray-200 p-5">
+          <div className="flex items-center gap-2">
+            <Package size={19} className="text-gray-700" />
+            <h2 className="font-semibold text-gray-900">
+              Daftar Barang yang Dipinjam
+            </h2>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[750px] text-left text-sm">
+            <thead className="bg-gray-50 text-xs text-gray-600">
+              <tr>
+                <th className="px-5 py-3 font-semibold">Barang</th>
+                <th className="px-5 py-3 font-semibold">Jenis</th>
+                <th className="px-5 py-3 text-center font-semibold">
+                  Jumlah
+                </th>
+                <th className="px-5 py-3 text-center font-semibold">
+                  Dikembalikan
+                </th>
+                <th className="px-5 py-3 text-center font-semibold">
+                  Sisa
+                </th>
+                <th className="px-5 py-3 font-semibold">
+                  Kondisi Awal
+                </th>
+              </tr>
+            </thead>
+
+            <tbody className="divide-y divide-gray-100">
+              {borrowing.items.map((item) => {
+                const remaining = Math.max(
+                  0,
+                  item.quantity - item.returnedQuantity
+                );
+
+                return (
+                  <tr key={item.id}>
+                    <td className="px-5 py-4">
+                      <p className="font-semibold text-gray-900">
+                        {item.asset.name}
+                      </p>
+                      <p className="mt-1 text-xs text-gray-500">
+                        {item.asset.assetCode}
+                      </p>
+                    </td>
+
+                    <td className="px-5 py-4 text-gray-700">
+                      {item.asset.trackingType === "INDIVIDUAL"
+                        ? "Per Unit"
+                        : "Jumlah"}
+                    </td>
+
+                    <td className="px-5 py-4 text-center font-medium text-gray-900">
+                      {formatNumber(item.quantity)}
+                    </td>
+
+                    <td className="px-5 py-4 text-center font-medium text-green-700">
+                      {formatNumber(item.returnedQuantity)}
+                    </td>
+
+                    <td className="px-5 py-4 text-center font-medium text-gray-900">
+                      {formatNumber(remaining)}
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <span
+                        className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${getConditionStyle(
+                          item.conditionBefore
+                        )}`}
+                      >
+                        {getConditionLabel(item.conditionBefore)}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {borrowing.items.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="px-5 py-10 text-center text-gray-500"
+                  >
+                    Tidak ada barang dalam transaksi ini.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Cancellation Action */}
+      {canReturnItems && (
+        <div className="flex flex-col gap-3 rounded-xl border border-gray-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-semibold text-gray-900">
+              Tindakan Peminjaman
+            </h2>
+
+            <p className="mt-1 text-sm text-gray-500">
+              {hasAnyReturnedItem
+                ? "Pembatalan tidak tersedia karena sudah ada barang yang dikembalikan."
+                : "Kamu dapat mencatat pengembalian atau membatalkan transaksi."}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            {canCancelBorrowing && (
+              <BorrowingCancel borrowingId={borrowing.id} />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Return Form */}
       {canReturnItems && unreturnedItems.length > 0 && (
         <BorrowingReturn
           borrowingId={borrowing.id}
@@ -468,118 +595,100 @@ async function BorrowingDetailContent({
         />
       )}
 
-      <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="mb-4 flex items-center gap-3">
-          <FileText size={20} className="text-gray-600" />
+      {/* Return History */}
+      <section className="rounded-xl border border-gray-200 bg-white p-5">
+        <div className="mb-5 flex items-center gap-2">
+          <Clock size={19} className="text-gray-700" />
           <h2 className="font-semibold text-gray-900">
-            Ringkasan Status
+            Riwayat Pengembalian
           </h2>
         </div>
 
-        <div className="flex items-start gap-3">
-          {isPending && (
-            <>
-              <Clock className="mt-0.5 text-yellow-600" size={20} />
-              <div>
-                <p className="font-medium text-gray-900">
-                  Menunggu Persetujuan
-                </p>
-                <p className="mt-1 text-sm text-gray-500">
-                  Ini merupakan transaksi dari alur peminjaman lama.
-                </p>
-              </div>
-            </>
-          )}
+        {returnHistory.length > 0 ? (
+          <div className="space-y-4">
+            {returnHistory.map((history) => {
+              const values = history.newValues as
+                | Record<string, unknown>
+                | null;
 
-          {isApproved && (
-            <>
-              <CheckCircle className="mt-0.5 text-blue-600" size={20} />
-              <div>
-                <p className="font-medium text-gray-900">
-                  Pengajuan Telah Disetujui
-                </p>
-                <p className="mt-1 text-sm text-gray-500">
-                  Ini merupakan transaksi dari alur peminjaman lama.
-                </p>
-              </div>
-            </>
-          )}
+              const quantity =
+                typeof values?.quantity === "number"
+                  ? values.quantity
+                  : null;
 
-          {isBorrowed && (
-            <>
-              <Package className="mt-0.5 text-purple-600" size={20} />
-              <div>
-                <p className="font-medium text-gray-900">
-                  Barang Sedang Dipinjam
-                </p>
-                <p className="mt-1 text-sm text-gray-500">
-                  Barang telah dicatat keluar dan menunggu pengembalian.
-                </p>
-              </div>
-            </>
-          )}
+              const condition =
+                typeof values?.condition === "string"
+                  ? values.condition
+                  : null;
 
-          {isReturned && (
-            <>
-              <CheckCircle className="mt-0.5 text-green-600" size={20} />
-              <div>
-                <p className="font-medium text-gray-900">
-                  Peminjaman Selesai
-                </p>
-                <p className="mt-1 text-sm text-gray-500">
-                  Semua barang dalam transaksi ini telah dikembalikan.
-                </p>
-              </div>
-            </>
-          )}
+              const notes =
+                typeof values?.notes === "string"
+                  ? values.notes
+                  : null;
 
-          {(isRejected || isCancelled) && (
-            <>
-              <XCircle className="mt-0.5 text-red-600" size={20} />
-              <div>
-                <p className="font-medium text-gray-900">
-                  {isRejected ? "Pengajuan Ditolak" : "Peminjaman Dibatalkan"}
-                </p>
-                <p className="mt-1 text-sm text-gray-500">
-                  {isRejected
-                    ? "Transaksi ini berasal dari alur peminjaman lama dan telah ditolak."
-                    : "Transaksi ini telah dibatalkan."}
-                </p>
-                {isRejected && borrowing.rejectionReason && (
-                  <p className="mt-2 whitespace-pre-wrap text-sm text-red-700">
-                    Alasan: {borrowing.rejectionReason}
-                  </p>
-                )}
-              </div>
-            </>
-          )}
+              return (
+                <div
+                  key={history.id}
+                  className="rounded-lg border border-gray-100 bg-gray-50 p-4"
+                >
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                      <p className="font-medium text-gray-900">
+                        {history.user?.name ?? "Pengguna"}
+                      </p>
 
-          {isOverdue && (
-            <>
-              <Clock className="mt-0.5 text-orange-600" size={20} />
-              <div>
-                <p className="font-medium text-gray-900">
-                  Pengembalian Terlambat
-                </p>
-                <p className="mt-1 text-sm text-gray-500">
-                  Transaksi melewati tanggal pengembalian dan masih memiliki barang yang belum dikembalikan.
-                </p>
-              </div>
-            </>
-          )}
-        </div>
+                      <p className="mt-1 text-xs text-gray-500">
+                        {formatDateTime(history.createdAt)}
+                      </p>
+                    </div>
+
+                    {quantity !== null && (
+                      <span className="w-fit rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-800">
+                        {formatNumber(quantity)} unit
+                      </span>
+                    )}
+                  </div>
+
+                  {condition && (
+                    <div className="mt-3">
+                      <span
+                        className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${getConditionStyle(
+                          condition
+                        )}`}
+                      >
+                        {getConditionLabel(condition)}
+                      </span>
+                    </div>
+                  )}
+
+                  {notes && (
+                    <p className="mt-2 whitespace-pre-wrap text-sm text-gray-700">
+                      {notes}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rounded-lg bg-gray-50 px-4 py-8 text-center">
+            <Clock size={24} className="mx-auto text-gray-400" />
+
+            <p className="mt-2 text-sm font-medium text-gray-700">
+              Belum ada riwayat pengembalian.
+            </p>
+          </div>
+        )}
       </section>
     </div>
   );
 }
 
-export default function BorrowingDetailPage(
-  props: BorrowingDetailPageProps
-) {
+export default function BorrowingDetailPage(props: PageProps) {
   return (
     <Suspense
       fallback={
-        <div className="p-6 text-sm text-gray-500">
+        <div className="rounded-xl border border-gray-200 bg-white p-8 text-center text-sm text-gray-600">
           Memuat detail peminjaman...
         </div>
       }

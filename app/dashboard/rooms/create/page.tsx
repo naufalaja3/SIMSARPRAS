@@ -41,7 +41,7 @@ async function CreateRoomContent({
 
   if (
     !user ||
-    !["ADMIN", "SARPRAS"].includes(user.role) ||
+    user.role !== "WAKASEK_SARPRAS" ||
     !user.isActive ||
     user.deletedAt !== null
   ) {
@@ -67,7 +67,11 @@ async function CreateRoomContent({
         isActive: true,
         deletedAt: null,
         role: {
-          in: ["ADMIN", "SARPRAS", "TEACHER", "PRINCIPAL"],
+          in: [
+            "WAKASEK_SARPRAS",
+            "KEPALA_LAB",
+            "KEPALA_TU",
+          ],
         },
       },
       select: {
@@ -175,6 +179,33 @@ async function CreateRoomContent({
               Belum ada data gedung. Tambahkan gedung terlebih dahulu.
             </p>
           )}
+        </div>
+
+        {/* Management Unit */}
+        <div className="space-y-2">
+          <label
+            htmlFor="managementUnit"
+            className="block text-sm font-medium text-gray-700"
+          >
+            Unit Pengelolaan <span className="text-red-500">*</span>
+          </label>
+
+          <select
+            id="managementUnit"
+            name="managementUnit"
+            required
+            defaultValue="UMUM"
+            className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          >
+            <option value="UMUM">Umum</option>
+            <option value="LABORATORIUM">Laboratorium</option>
+            <option value="TU">Tata Usaha</option>
+          </select>
+
+          <p className="text-xs text-gray-500">
+            Unit ini menentukan pihak yang bertanggung jawab
+            mengelola aset di ruangan tersebut.
+          </p>
         </div>
 
         {/* Room name */}

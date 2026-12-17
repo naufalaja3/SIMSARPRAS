@@ -1,3 +1,4 @@
+
 import DeleteRoomButton from "./delete-room-button";
 import { Suspense } from "react";
 import { connection } from "next/server";
@@ -8,13 +9,11 @@ import {
   Plus,
   Search,
   Pencil,
-  Trash2,
   Building2,
 } from "lucide-react";
 
 import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
-import { deleteRoom } from "./actions";
 
 type RoomsPageProps = {
   searchParams: Promise<{
@@ -22,6 +21,18 @@ type RoomsPageProps = {
     success?: string;
     error?: string;
   }>;
+};
+
+const managementUnitLabels: Record<string, string> = {
+  UMUM: "Umum",
+  LABORATORIUM: "Laboratorium",
+  TU: "Tata Usaha",
+};
+
+const managementUnitStyles: Record<string, string> = {
+  UMUM: "bg-blue-50 text-blue-700",
+  LABORATORIUM: "bg-purple-50 text-purple-700",
+  TU: "bg-orange-50 text-orange-700",
 };
 
 async function RoomsContent({ searchParams }: RoomsPageProps) {
@@ -44,7 +55,7 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
 
   if (
     !currentUser ||
-    !["ADMIN", "SARPRAS"].includes(currentUser.role) ||
+    currentUser.role !== "WAKASEK_SARPRAS" ||
     !currentUser.isActive ||
     currentUser.deletedAt !== null
   ) {
@@ -86,9 +97,11 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
   });
 
   const totalRooms = await prisma.room.count();
+
   const activeRooms = await prisma.room.count({
     where: { status: "ACTIVE" },
   });
+
   const inactiveRooms = await prisma.room.count({
     where: { status: "INACTIVE" },
   });
@@ -162,6 +175,7 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
             <div className="rounded-lg bg-blue-50 p-3 text-blue-600">
               <DoorOpen size={22} />
             </div>
+
             <div>
               <p className="text-sm text-gray-500">Total Ruangan</p>
               <p className="text-2xl font-bold text-gray-900">
@@ -176,6 +190,7 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
             <div className="rounded-lg bg-green-50 p-3 text-green-600">
               <DoorOpen size={22} />
             </div>
+
             <div>
               <p className="text-sm text-gray-500">Ruangan Aktif</p>
               <p className="text-2xl font-bold text-gray-900">
@@ -190,8 +205,11 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
             <div className="rounded-lg bg-red-50 p-3 text-red-600">
               <DoorOpen size={22} />
             </div>
+
             <div>
-              <p className="text-sm text-gray-500">Ruangan Tidak Aktif</p>
+              <p className="text-sm text-gray-500">
+                Ruangan Tidak Aktif
+              </p>
               <p className="text-2xl font-bold text-gray-900">
                 {inactiveRooms}
               </p>
@@ -243,15 +261,24 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
 
         {/* Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-center text-sm">
+          <table className="w-full min-w-[1100px] text-center text-sm">
             <thead className="bg-gray-50 text-gray-600">
               <tr>
                 <th className="px-5 py-4 font-semibold">No.</th>
-                <th className="px-5 py-4 font-semibold">Kode Ruangan</th>
-                <th className="px-5 py-4 font-semibold">Nama Ruangan</th>
+                <th className="px-5 py-4 font-semibold">
+                  Kode Ruangan
+                </th>
+                <th className="px-5 py-4 font-semibold">
+                  Nama Ruangan
+                </th>
                 <th className="px-5 py-4 font-semibold">Gedung</th>
                 <th className="px-5 py-4 font-semibold">Lantai</th>
-                <th className="px-5 py-4 font-semibold">Penanggung Jawab</th>
+                <th className="px-5 py-4 font-semibold">
+                  Unit Pengelolaan
+                </th>
+                <th className="px-5 py-4 font-semibold">
+                  Penanggung Jawab
+                </th>
                 <th className="px-5 py-4 font-semibold">Status</th>
                 <th className="px-5 py-4 font-semibold">Aksi</th>
               </tr>
@@ -278,9 +305,13 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
 
                     <td className="px-5 py-4 text-gray-700">
                       <div className="flex items-center justify-center gap-1.5">
-                        <Building2 size={15} className="text-gray-400" />
+                        <Building2
+                          size={15}
+                          className="text-gray-400"
+                        />
                         <span>{room.building.name}</span>
                       </div>
+
                       <p className="mt-1 text-xs text-gray-400">
                         {room.building.code}
                       </p>
@@ -288,6 +319,18 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
 
                     <td className="px-5 py-4 text-gray-700">
                       Lantai {room.floor}
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <span
+                        className={`inline-flex whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${
+                          managementUnitStyles[room.managementUnit] ??
+                          "bg-gray-100 text-gray-700"
+                        }`}
+                      >
+                        {managementUnitLabels[room.managementUnit] ??
+                          room.managementUnit}
+                      </span>
                     </td>
 
                     <td className="px-5 py-4 text-gray-700">
@@ -317,9 +360,9 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
                         </Link>
 
                         <DeleteRoomButton
-                        id={room.id}
-                        name={room.name}
-                        code={room.code}
+                          id={room.id}
+                          name={room.name}
+                          code={room.code}
                         />
                       </div>
                     </td>
@@ -328,7 +371,7 @@ async function RoomsContent({ searchParams }: RoomsPageProps) {
               ) : (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={9}
                     className="px-5 py-12 text-center text-gray-500"
                   >
                     <DoorOpen

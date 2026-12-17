@@ -1,4 +1,6 @@
+
 import { prisma } from "@/src/lib/prisma";
+import { Prisma } from "@/src/generated/prisma/client";
 
 type AuditLogInput = {
   userId?: string | null;
@@ -9,15 +11,24 @@ type AuditLogInput = {
   newValues?: Record<string, unknown> | null;
 };
 
-export async function createAuditLog({
-  userId,
-  action,
-  entityType,
-  entityId,
-  oldValues,
-  newValues,
-}: AuditLogInput) {
-  await prisma.auditLog.create({
+// Bisa menggunakan Prisma global maupun transaction client.
+type AuditLogClient = Pick<
+  Prisma.TransactionClient,
+  "auditLog"
+>;
+
+export async function createAuditLog(
+  {
+    userId,
+    action,
+    entityType,
+    entityId,
+    oldValues,
+    newValues,
+  }: AuditLogInput,
+  client: AuditLogClient = prisma,
+) {
+  await client.auditLog.create({
     data: {
       userId: userId ?? null,
       action,

@@ -399,6 +399,7 @@ model BorrowingItem {
 // 9. MAINTENANCE REPORTS
 // ==========================================
 
+
 model MaintenanceReport {
   id          String              @id @default(uuid()) @db.Char(36)
   assetId     String              @map("asset_id") @db.Char(36)
@@ -407,6 +408,8 @@ model MaintenanceReport {
   description String              @db.Text
   severity    MaintenanceSeverity
   status      MaintenanceStatus   @default(REPORTED)
+  quantity    Int                 @default(1)
+  restoredQuantity Int @default(0) @map("restored_quantity")
   reportedAt  DateTime            @default(now()) @map("reported_at") @db.DateTime(3)
   completedAt DateTime?           @map("completed_at") @db.DateTime(3)
 
@@ -420,6 +423,7 @@ model MaintenanceReport {
   @@index([status])
   @@map("maintenance_reports")
 }
+
 
 // ==========================================
 // 10. MAINTENANCE HISTORIES

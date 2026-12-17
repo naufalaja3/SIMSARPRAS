@@ -8,6 +8,14 @@ import { auth } from "@/src/auth";
 import { prisma } from "@/src/lib/prisma";
 import { createAuditLog } from "@/src/lib/audit-log";
 
+type ManagementUnit = "UMUM" | "LABORATORIUM" | "TU";
+
+const validManagementUnits: ManagementUnit[] = [
+  "UMUM",
+  "LABORATORIUM",
+  "TU",
+];
+
 async function checkAccess() {
   await connection();
 
@@ -28,7 +36,7 @@ async function checkAccess() {
 
   if (
     !user ||
-    !["ADMIN", "SARPRAS"].includes(user.role) ||
+    user.role !== "WAKASEK_SARPRAS" ||
     !user.isActive ||
     user.deletedAt !== null
   ) {
@@ -44,6 +52,9 @@ export async function createRoom(formData: FormData) {
   const buildingId = String(formData.get("buildingId") || "");
   const responsibleUserId =
     String(formData.get("responsibleUserId") || "") || null;
+  const managementUnit = String(
+    formData.get("managementUnit") || "UMUM"
+  );
   const name = String(formData.get("name") || "").trim();
   const code = String(formData.get("code") || "")
     .trim()
@@ -59,7 +70,10 @@ export async function createRoom(formData: FormData) {
     name.length > 150 ||
     code.length > 30 ||
     !Number.isInteger(floor) ||
-    floor < 1
+    floor < 1 ||
+    !validManagementUnits.includes(
+      managementUnit as ManagementUnit
+    )
   ) {
     redirect("/dashboard/rooms/create?error=invalid");
   }
@@ -81,6 +95,13 @@ export async function createRoom(formData: FormData) {
     const responsibleUser = await prisma.user.findFirst({
       where: {
         id: responsibleUserId,
+        role: {
+          in: [
+            "WAKASEK_SARPRAS",
+            "KEPALA_LAB",
+            "KEPALA_TU",
+          ],
+        },
         isActive: true,
         deletedAt: null,
       },
@@ -106,6 +127,7 @@ export async function createRoom(formData: FormData) {
       data: {
         buildingId,
         responsibleUserId,
+        managementUnit: managementUnit as ManagementUnit,
         name,
         code,
         floor,
@@ -121,6 +143,7 @@ export async function createRoom(formData: FormData) {
       newValues: {
         buildingId,
         responsibleUserId,
+        managementUnit,
         name,
         code,
         floor,
@@ -142,6 +165,9 @@ export async function updateRoom(formData: FormData) {
   const buildingId = String(formData.get("buildingId") || "");
   const responsibleUserId =
     String(formData.get("responsibleUserId") || "") || null;
+  const managementUnit = String(
+    formData.get("managementUnit") || ""
+  );
   const name = String(formData.get("name") || "").trim();
   const code = String(formData.get("code") || "")
     .trim()
@@ -158,6 +184,9 @@ export async function updateRoom(formData: FormData) {
     code.length > 30 ||
     !Number.isInteger(floor) ||
     floor < 1 ||
+    !validManagementUnits.includes(
+      managementUnit as ManagementUnit
+    ) ||
     !["ACTIVE", "INACTIVE"].includes(status)
   ) {
     redirect(`/dashboard/rooms/${id}/edit?error=invalid`);
@@ -184,6 +213,13 @@ export async function updateRoom(formData: FormData) {
     const responsibleUser = await prisma.user.findFirst({
       where: {
         id: responsibleUserId,
+        role: {
+          in: [
+            "WAKASEK_SARPRAS",
+            "KEPALA_LAB",
+            "KEPALA_TU",
+          ],
+        },
         isActive: true,
         deletedAt: null,
       },
@@ -213,6 +249,7 @@ export async function updateRoom(formData: FormData) {
       data: {
         buildingId,
         responsibleUserId,
+        managementUnit: managementUnit as ManagementUnit,
         name,
         code,
         floor,
@@ -228,6 +265,7 @@ export async function updateRoom(formData: FormData) {
       oldValues: {
         buildingId: existing.buildingId,
         responsibleUserId: existing.responsibleUserId,
+        managementUnit: existing.managementUnit,
         name: existing.name,
         code: existing.code,
         floor: existing.floor,
@@ -236,6 +274,7 @@ export async function updateRoom(formData: FormData) {
       newValues: {
         buildingId: updated.buildingId,
         responsibleUserId: updated.responsibleUserId,
+        managementUnit: updated.managementUnit,
         name: updated.name,
         code: updated.code,
         floor: updated.floor,
@@ -302,6 +341,7 @@ export async function deleteRoom(formData: FormData) {
         name: room.name,
         code: room.code,
         building: room.building.name,
+        managementUnit: room.managementUnit,
         floor: room.floor,
         status: room.status,
       },

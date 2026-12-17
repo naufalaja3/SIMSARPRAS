@@ -501,6 +501,7 @@ export async function updateAsset(formData: FormData) {
           roomId: oldPlacement.roomId,
           roomName: oldPlacement.room.name,
           roomCode: oldPlacement.room.code,
+          managementUnit: oldPlacement.room.managementUnit,
         }
       : null,
   };
@@ -618,6 +619,134 @@ export async function updateAsset(formData: FormData) {
         | "MAINTENANCE"
         | "DISPOSED";
 
+      // =====================================================
+      // SINKRONISASI STOK ASET INDIVIDUAL
+      // =====================================================
+
+      if (currentAsset.trackingType === "INDIVIDUAL") {
+        const currentTotal =
+          currentAsset.availableQuantity +
+          currentAsset.borrowedQuantity +
+          currentAsset.damagedQuantity +
+          currentAsset.maintenanceQuantity +
+          currentAsset.disposedQuantity;
+
+        // Aset individual harus memiliki total stok 1.
+        if (
+          currentAsset.quantity !== 1 ||
+          currentTotal !== 1
+        ) {
+          throw new Error("INVALID_STOCK");
+        }
+
+        const targetCondition = condition as
+          | "GOOD"
+          | "MINOR_DAMAGE"
+          | "MAJOR_DAMAGE";
+
+        const isTargetGood = targetCondition === "GOOD";
+
+        const needsStockMovement = isTargetGood
+          ? currentAsset.damagedQuantity === 1
+          : currentAsset.availableQuantity === 1;
+
+        if (needsStockMovement) {
+          // Jangan mengubah stok jika ada laporan pemeliharaan aktif.
+          const activeMaintenanceReport =
+            await tx.maintenanceReport.findFirst({
+              where: {
+                assetId: id,
+                status: {
+                  in: ["REPORTED", "IN_PROGRESS"],
+                },
+              },
+              select: {
+                id: true,
+              },
+            });
+
+          if (activeMaintenanceReport) {
+            throw new Error("INVALID_STOCK");
+          }
+        }
+
+        let newAvailableQuantity =
+          currentAsset.availableQuantity;
+
+        let newDamagedQuantity =
+          currentAsset.damagedQuantity;
+
+        if (isTargetGood) {
+          // Rusak -> Tersedia
+          if (
+            currentAsset.damagedQuantity === 1 &&
+            currentAsset.availableQuantity === 0 &&
+            currentAsset.borrowedQuantity === 0 &&
+            currentAsset.maintenanceQuantity === 0 &&
+            currentAsset.disposedQuantity === 0
+          ) {
+            newDamagedQuantity = 0;
+            newAvailableQuantity = 1;
+          } else if (
+            currentAsset.availableQuantity !== 1 ||
+            currentAsset.damagedQuantity !== 0
+          ) {
+            throw new Error("INVALID_STOCK");
+          }
+
+          finalStatus = "AVAILABLE";
+        } else {
+          // Tersedia -> Rusak
+          if (
+            currentAsset.availableQuantity === 1 &&
+            currentAsset.damagedQuantity === 0 &&
+            currentAsset.borrowedQuantity === 0 &&
+            currentAsset.maintenanceQuantity === 0 &&
+            currentAsset.disposedQuantity === 0
+          ) {
+            newAvailableQuantity = 0;
+            newDamagedQuantity = 1;
+          } else if (
+            currentAsset.damagedQuantity !== 1 ||
+            currentAsset.availableQuantity !== 0
+          ) {
+            throw new Error("INVALID_STOCK");
+          }
+
+          finalStatus = "MAINTENANCE";
+        }
+
+        const newStock = {
+          quantity: currentAsset.quantity,
+          availableQuantity: newAvailableQuantity,
+          borrowedQuantity: currentAsset.borrowedQuantity,
+          damagedQuantity: newDamagedQuantity,
+          maintenanceQuantity:
+            currentAsset.maintenanceQuantity,
+          disposedQuantity: currentAsset.disposedQuantity,
+        };
+
+        const newStockTotal =
+          newStock.availableQuantity +
+          newStock.borrowedQuantity +
+          newStock.damagedQuantity +
+          newStock.maintenanceQuantity +
+          newStock.disposedQuantity;
+
+        if (newStockTotal !== newStock.quantity) {
+          throw new Error("INVALID_STOCK");
+        }
+
+        stockUpdate = {
+          availableQuantity: newStock.availableQuantity,
+          damagedQuantity: newStock.damagedQuantity,
+        };
+      }
+
+      // =====================================================
+      // PERHITUNGAN STOK ASET QUANTITY
+      // =====================================================
+
       if (currentAsset.trackingType === "QUANTITY") {
         if (newQuantity === null) {
           throw new Error("INVALID_STOCK");
@@ -672,7 +801,10 @@ export async function updateAsset(formData: FormData) {
         finalStatus = calculateQuantityAssetStatus(newStock);
       }
 
-      // Perbarui informasi aset.
+      // =====================================================
+      // PERBARUI INFORMASI ASET
+      // =====================================================
+
       const updatedAsset = await tx.asset.update({
         where: { id },
         data: {
@@ -685,13 +817,21 @@ export async function updateAsset(formData: FormData) {
           acquisitionDate,
           acquisitionSource: acquisitionSource || null,
           acquisitionCost,
-          condition: condition as
-            | "GOOD"
-            | "MINOR_DAMAGE"
-            | "MAJOR_DAMAGE",
+
+          // Kondisi hanya dapat diubah untuk aset individual.
+          ...(currentAsset.trackingType === "INDIVIDUAL"
+            ? {
+                condition: condition as
+                  | "GOOD"
+                  | "MINOR_DAMAGE"
+                  | "MAJOR_DAMAGE",
+              }
+            : {}),
+
           status: finalStatus,
           description: description || null,
           ...stockUpdate,
+
           ...(uploadedPhoto
             ? { photoUrl: uploadedPhoto.photoUrl }
             : {}),
@@ -805,6 +945,7 @@ export async function updateAsset(formData: FormData) {
           roomId: newPlacement.roomId,
           roomName: newPlacement.room.name,
           roomCode: newPlacement.room.code,
+          managementUnit: newPlacement.room.managementUnit,
         }
       : null,
   };

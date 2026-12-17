@@ -17,6 +17,8 @@ import {
   getAssetScopeWhere,
 } from "@/src/lib/asset-access";
 
+type RoomsManagementUnit = "LABORATORIUM" | "TU";
+
 type AssetsPageProps = {
   searchParams: Promise<{
     search?: string;
@@ -49,6 +51,13 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
   // Kepala Lab: aset di ruangan Laboratorium
   // Kepala TU: aset di ruangan TU
   const assetScope = getAssetScopeWhere(currentUser.role);
+
+  const managedUnit: RoomsManagementUnit | null =
+    currentUser.role === "KEPALA_LAB"
+      ? "LABORATORIUM"
+      : currentUser.role === "KEPALA_TU"
+        ? "TU"
+        : null;
 
   const params = await searchParams;
 
@@ -130,6 +139,13 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
         placements: {
           where: {
             endDate: null,
+            ...(managedUnit
+              ? {
+                  room: {
+                    managementUnit: managedUnit,
+                  },
+                }
+              : {}),
           },
           include: {
             room: {
@@ -168,7 +184,16 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
       },
     }),
 
+    // Kepala Lab dan Kepala TU hanya melihat kategori
+    // yang memiliki aset dalam unit pengelolaannya.
     prisma.category.findMany({
+      where: managedUnit
+        ? {
+            assets: {
+              some: assetScope,
+            },
+          }
+        : undefined,
       orderBy: {
         name: "asc",
       },

@@ -2,10 +2,12 @@
 "use client";
 
 import { useState } from "react";
+import { useFormStatus } from "react-dom";
 import {
   CheckCircle2,
   PackageCheck,
   AlertTriangle,
+  Loader2,
 } from "lucide-react";
 
 import { returnBorrowingItem } from "../actions";
@@ -30,6 +32,34 @@ const conditionLabels: Record<string, string> = {
   MINOR_DAMAGE: "Rusak Ringan",
   MAJOR_DAMAGE: "Rusak Berat",
 };
+
+function ReturnSubmitButton({
+  disabled,
+}: {
+  disabled: boolean;
+}) {
+  const { pending } = useFormStatus();
+
+  return (
+    <button
+      type="submit"
+      disabled={disabled || pending}
+      className="flex w-full items-center justify-center gap-2 rounded-lg bg-green-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-gray-300"
+    >
+      {pending ? (
+        <>
+          <Loader2 size={18} className="animate-spin" />
+          Memproses...
+        </>
+      ) : (
+        <>
+          <CheckCircle2 size={18} />
+          Catat Pengembalian
+        </>
+      )}
+    </button>
+  );
+}
 
 export default function BorrowingReturn({
   borrowingId,
@@ -58,6 +88,7 @@ export default function BorrowingReturn({
           <h2 className="font-semibold text-gray-900">
             Pengembalian Barang
           </h2>
+
           <p className="mt-1 text-sm text-gray-500">
             Catat jumlah dan kondisi barang yang dikembalikan.
             Pengembalian dapat dilakukan secara bertahap.
@@ -205,6 +236,7 @@ export default function BorrowingReturn({
                     <option value="" disabled>
                       Pilih kondisi barang
                     </option>
+
                     <option value="GOOD">Baik</option>
                     <option value="MINOR_DAMAGE">Rusak Ringan</option>
                     <option value="MAJOR_DAMAGE">Rusak Berat</option>
@@ -248,18 +280,13 @@ export default function BorrowingReturn({
                   />
                 </div>
 
-                <button
-                  type="submit"
+                <ReturnSubmitButton
                   disabled={
                     !selectedCondition ||
                     (item.trackingType === "QUANTITY" &&
                       !validQuantity)
                   }
-                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-green-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-gray-300"
-                >
-                  <CheckCircle2 size={18} />
-                  Catat Pengembalian
-                </button>
+                />
               </div>
             </form>
           );
