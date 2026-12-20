@@ -14,6 +14,8 @@ import {
   requireAssetOwnership,
 } from "@/src/lib/asset-access";
 
+import { applyAssetStockChange } from "@/src/lib/asset-stock";
+
 import { mkdir, writeFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -92,6 +94,14 @@ function calculateAssetStatus(stock: StockData): AssetStatus {
 
 /**
  * MEMBUAT ASET BARU
+ *
+ * Setiap aset langsung mendapatkan satu AssetStockLocation.
+ *
+ * Jika ruangan dipilih:
+ * - Stok masuk ke ruangan tersebut.
+ *
+ * Jika ruangan tidak dipilih:
+ * - Stok masuk ke UNASSIGNED.
  */
 export async function createAsset(formData: FormData) {
   const user = await requireAssetUser();
@@ -142,7 +152,6 @@ export async function createAsset(formData: FormData) {
     formData.get("roomId") ?? ""
   ).trim();
 
-  // Validasi informasi barang
   if (
     !assetCode ||
     !name ||
@@ -157,7 +166,6 @@ export async function createAsset(formData: FormData) {
     redirect("/dashboard/assets/create?error=invalid");
   }
 
-  // Validasi jenis pelacakan
   if (
     trackingTypeValue !== "INDIVIDUAL" &&
     trackingTypeValue !== "QUANTITY"
@@ -169,7 +177,6 @@ export async function createAsset(formData: FormData) {
     | "INDIVIDUAL"
     | "QUANTITY";
 
-  // Individual selalu satu unit.
   let quantity = 1;
 
   if (trackingType === "QUANTITY") {
@@ -186,7 +193,6 @@ export async function createAsset(formData: FormData) {
     quantity = parsedQuantity;
   }
 
-  // Validasi kondisi dan status
   const validConditions = [
     "GOOD",
     "MINOR_DAMAGE",
@@ -205,7 +211,6 @@ export async function createAsset(formData: FormData) {
     redirect("/dashboard/assets/create?error=invalid");
   }
 
-  // Validasi kode barang
   const existingAsset = await prisma.asset.findUnique({
     where: {
       assetCode,
@@ -219,7 +224,6 @@ export async function createAsset(formData: FormData) {
     redirect("/dashboard/assets/create?error=duplicate");
   }
 
-  // Validasi kategori
   const category = await prisma.category.findUnique({
     where: {
       id: categoryId,
@@ -233,7 +237,6 @@ export async function createAsset(formData: FormData) {
     redirect("/dashboard/assets/create?error=category");
   }
 
-  // Validasi lokasi penyimpanan
   let selectedRoom: {
     id: string;
     name: string;
@@ -296,7 +299,6 @@ export async function createAsset(formData: FormData) {
     }
   }
 
-  // Validasi tanggal perolehan
   let acquisitionDate: Date | undefined;
 
   if (acquisitionDateValue) {
@@ -318,7 +320,6 @@ export async function createAsset(formData: FormData) {
     acquisitionDate = parsedDate;
   }
 
-  // Validasi harga perolehan
   let acquisitionCost: string | undefined;
 
   if (acquisitionCostValue) {
@@ -335,14 +336,12 @@ export async function createAsset(formData: FormData) {
     acquisitionCost = acquisitionCostValue;
   }
 
-  // Pembagian stok awal
   const availableQuantity =
     status === "AVAILABLE" ? quantity : 0;
 
   const maintenanceQuantity =
     status === "MAINTENANCE" ? quantity : 0;
 
-  // Validasi dan baca file foto
   const photo = formData.get("photo");
 
   let photoUrl: string | null = null;
@@ -426,85 +425,104 @@ export async function createAsset(formData: FormData) {
     });
   }
 
-  // Simpan aset dan penempatan dalam satu transaksi
   let asset;
 
   try {
-    asset = await prisma.$transaction(async (tx) => {
-      if (selectedRoom) {
-        const validRoom = await tx.room.findFirst({
-          where: {
-            id: selectedRoom.id,
-            buildingId: selectedRoom.buildingId,
-            status: "ACTIVE",
-            ...(managedUnit
-              ? {
-                  managementUnit: managedUnit,
-                }
-              : {}),
-          },
-          select: {
-            id: true,
+    asset = await prisma.$transaction(
+      async (tx) => {
+        if (selectedRoom) {
+          const validRoom = await tx.room.findFirst({
+            where: {
+              id: selectedRoom.id,
+              buildingId: selectedRoom.buildingId,
+              status: "ACTIVE",
+              ...(managedUnit
+                ? {
+                    managementUnit: managedUnit,
+                  }
+                : {}),
+            },
+            select: {
+              id: true,
+            },
+          });
+
+          if (!validRoom) {
+            throw new Error("INVALID_ASSET_LOCATION");
+          }
+        }
+
+        const createdAsset = await tx.asset.create({
+          data: {
+            assetCode,
+            name,
+            categoryId,
+            createdBy: user.id,
+
+            trackingType,
+            quantity,
+            availableQuantity,
+            borrowedQuantity: 0,
+            damagedQuantity: 0,
+            maintenanceQuantity,
+            disposedQuantity: 0,
+
+            brand: brand || null,
+            model: model || null,
+            serialNumber: serialNumber || null,
+
+            acquisitionDate: acquisitionDate ?? null,
+            acquisitionSource: acquisitionSource || null,
+            acquisitionCost: acquisitionCost ?? null,
+
+            condition: condition as
+              | "GOOD"
+              | "MINOR_DAMAGE"
+              | "MAJOR_DAMAGE",
+
+            status: status as
+              | "AVAILABLE"
+              | "MAINTENANCE",
+
+            photoUrl,
+            description: description || null,
           },
         });
 
-        if (!validRoom) {
-          throw new Error("INVALID_ASSET_LOCATION");
-        }
-      }
-
-      const createdAsset = await tx.asset.create({
-        data: {
-          assetCode,
-          name,
-          categoryId,
-          createdBy: user.id,
-
-          trackingType,
-          quantity,
-          availableQuantity,
-          borrowedQuantity: 0,
-          damagedQuantity: 0,
-          maintenanceQuantity,
-          disposedQuantity: 0,
-
-          brand: brand || null,
-          model: model || null,
-          serialNumber: serialNumber || null,
-
-          acquisitionDate: acquisitionDate ?? null,
-          acquisitionSource: acquisitionSource || null,
-          acquisitionCost: acquisitionCost ?? null,
-
-          condition: condition as
-            | "GOOD"
-            | "MINOR_DAMAGE"
-            | "MAJOR_DAMAGE",
-
-          status: status as
-            | "AVAILABLE"
-            | "MAINTENANCE",
-
-          photoUrl,
-          description: description || null,
-        },
-      });
-
-      if (selectedRoom) {
-        await tx.assetPlacement.create({
+        // Buat saldo awal lokasi stok.
+        await tx.assetStockLocation.create({
           data: {
             assetId: createdAsset.id,
-            roomId: selectedRoom.id,
-            assignedBy: user.id,
-            startDate: new Date(),
-            endDate: null,
-            notes: "Penempatan awal saat penambahan aset.",
+            roomId: selectedRoom?.id ?? null,
+            locationKey: selectedRoom?.id ?? "UNASSIGNED",
+
+            availableQuantity,
+            borrowedQuantity: 0,
+            damagedQuantity: 0,
+            maintenanceQuantity,
+            disposedQuantity: 0,
           },
         });
-      }
 
-      return createdAsset;
-    });
+        if (selectedRoom) {
+          await tx.assetPlacement.create({
+            data: {
+              assetId: createdAsset.id,
+              roomId: selectedRoom.id,
+              assignedBy: user.id,
+              startDate: new Date(),
+              endDate: null,
+              notes: "Penempatan awal saat penambahan aset.",
+            },
+          });
+        }
+
+        return createdAsset;
+      },
+      {
+        isolationLevel: "Serializable",
+      }
+    );
   } catch (error) {
     if (photoPath) {
       await unlink(photoPath).catch(() => {});
@@ -520,7 +538,6 @@ export async function createAsset(formData: FormData) {
     throw error;
   }
 
-  // Catat aktivitas ke Audit Log
   await createAuditLog({
     userId: user.id,
     action: "CREATE",
@@ -559,6 +576,7 @@ export async function createAsset(formData: FormData) {
       roomId: selectedRoom?.id ?? null,
       roomName: selectedRoom?.name ?? null,
       managementUnit: selectedRoom?.managementUnit ?? null,
+      locationKey: selectedRoom?.id ?? "UNASSIGNED",
     },
   });
 
@@ -572,18 +590,23 @@ export async function createAsset(formData: FormData) {
  *
  * damagedQuantity -> availableQuantity
  *
- * Hanya berlaku untuk aset QUANTITY.
+ * Stok dipulihkan dari lokasi yang tercatat
+ * pada MaintenanceReport.
  */
-
-
 export async function restoreDamagedStock(formData: FormData) {
   const user = await requireAssetUser();
+  const managedUnit = getManagedUnit(user.role);
 
   const assetId = String(formData.get("assetId") ?? "").trim();
+
   const maintenanceReportId = String(
     formData.get("maintenanceReportId") ?? ""
   ).trim();
-  const quantityValue = String(formData.get("quantity") ?? "").trim();
+
+  const quantityValue = String(
+    formData.get("quantity") ?? ""
+  ).trim();
+
   const quantity = Number(quantityValue);
 
   if (
@@ -625,7 +648,6 @@ export async function restoreDamagedStock(formData: FormData) {
 
         validateStockBalance(asset);
 
-        // Aset per barang hanya boleh dipulihkan satu unit.
         if (
           asset.trackingType === "INDIVIDUAL" &&
           (asset.quantity !== 1 || quantity !== 1)
@@ -644,6 +666,7 @@ export async function restoreDamagedStock(formData: FormData) {
           },
           select: {
             id: true,
+            stockLocationId: true,
             quantity: true,
             restoredQuantity: true,
             severity: true,
@@ -662,13 +685,42 @@ export async function restoreDamagedStock(formData: FormData) {
           throw new Error("INDIVIDUAL_QUANTITY_INVALID");
         }
 
+        // Pastikan lokasi laporan benar-benar termasuk
+        // unit yang boleh dikelola pengguna.
+        const stockLocation =
+          await tx.assetStockLocation.findFirst({
+            where: {
+              id: report.stockLocationId,
+              assetId,
+              ...(managedUnit
+                ? {
+                    room: {
+                      is: {
+                        managementUnit: managedUnit,
+                      },
+                    },
+                  }
+                : {}),
+            },
+            select: {
+              id: true,
+              roomId: true,
+              locationKey: true,
+              damagedQuantity: true,
+            },
+          });
+
+        if (!stockLocation) {
+          throw new Error("STOCK_LOCATION_NOT_FOUND");
+        }
+
         const remainingQuantity =
           report.quantity - report.restoredQuantity;
 
         if (
           remainingQuantity <= 0 ||
           quantity > remainingQuantity ||
-          quantity > asset.damagedQuantity
+          quantity > stockLocation.damagedQuantity
         ) {
           throw new Error("DAMAGED_STOCK_INVALID");
         }
@@ -682,13 +734,18 @@ export async function restoreDamagedStock(formData: FormData) {
           disposedQuantity: asset.disposedQuantity,
         };
 
+        const movement = await applyAssetStockChange(tx, {
+          assetId,
+          roomId: stockLocation.roomId,
+          changes: {
+            damagedQuantity: -quantity,
+            availableQuantity: quantity,
+          },
+        });
+
         const nextStock: StockData = {
           quantity: asset.quantity,
-          availableQuantity: asset.availableQuantity + quantity,
-          borrowedQuantity: asset.borrowedQuantity,
-          damagedQuantity: asset.damagedQuantity - quantity,
-          maintenanceQuantity: asset.maintenanceQuantity,
-          disposedQuantity: asset.disposedQuantity,
+          ...movement.nextAsset,
         };
 
         validateStockBalance(nextStock);
@@ -699,55 +756,30 @@ export async function restoreDamagedStock(formData: FormData) {
         const isFullyRestored =
           newRestoredQuantity === report.quantity;
 
-        // Pindahkan stok rusak menjadi tersedia.
-        const updatedAsset = await tx.asset.updateMany({
-          where: {
-            id: asset.id,
-            trackingType: asset.trackingType,
-            damagedQuantity: {
-              gte: quantity,
+        const updatedReport =
+          await tx.maintenanceReport.updateMany({
+            where: {
+              id: report.id,
+              assetId,
+              stockLocationId: stockLocation.id,
+              status: "REPORTED",
+              restoredQuantity: report.restoredQuantity,
             },
-            ...getAssetScopeWhere(user.role),
-          },
-          data: {
-            damagedQuantity: {
-              decrement: quantity,
+            data: {
+              restoredQuantity: newRestoredQuantity,
+              ...(isFullyRestored
+                ? {
+                    status: "COMPLETED",
+                    completedAt: new Date(),
+                  }
+                : {}),
             },
-            availableQuantity: {
-              increment: quantity,
-            },
-            status: calculateAssetStatus(nextStock),
-          },
-        });
-
-        if (updatedAsset.count !== 1) {
-          throw new Error("DAMAGED_STOCK_INVALID");
-        }
-
-        // Perbarui laporan maintenance.
-        const updatedReport = await tx.maintenanceReport.updateMany({
-          where: {
-            id: report.id,
-            assetId,
-            status: "REPORTED",
-            restoredQuantity: report.restoredQuantity,
-          },
-          data: {
-            restoredQuantity: newRestoredQuantity,
-            ...(isFullyRestored
-              ? {
-                  status: "COMPLETED",
-                  completedAt: new Date(),
-                }
-              : {}),
-          },
-        });
+          });
 
         if (updatedReport.count !== 1) {
           throw new Error("MAINTENANCE_REPORT_UPDATE_FAILED");
         }
 
-        // Catat riwayat pemulihan.
         await tx.maintenanceHistory.create({
           data: {
             maintenanceReportId: report.id,
@@ -765,18 +797,18 @@ export async function restoreDamagedStock(formData: FormData) {
           },
         });
 
-        // Hitung ulang kondisi berdasarkan laporan aktif.
-        const activeReports = await tx.maintenanceReport.findMany({
-          where: {
-            assetId,
-            status: {
-              in: ["REPORTED", "IN_PROGRESS"],
+        const activeReports =
+          await tx.maintenanceReport.findMany({
+            where: {
+              assetId,
+              status: {
+                in: ["REPORTED", "IN_PROGRESS"],
+              },
             },
-          },
-          select: {
-            severity: true,
-          },
-        });
+            select: {
+              severity: true,
+            },
+          });
 
         const nextCondition =
           activeReports.length === 0
@@ -798,7 +830,6 @@ export async function restoreDamagedStock(formData: FormData) {
           },
         });
 
-        // Audit log dalam transaksi yang sama.
         await createAuditLog(
           {
             userId: user.id,
@@ -815,6 +846,8 @@ export async function restoreDamagedStock(formData: FormData) {
               condition: nextCondition,
               stockMovement: "DAMAGED_TO_AVAILABLE",
               maintenanceReportId: report.id,
+              stockLocationId: stockLocation.id,
+              locationKey: stockLocation.locationKey,
               maintenanceReportStatus: isFullyRestored
                 ? "COMPLETED"
                 : "REPORTED",
@@ -840,16 +873,11 @@ export async function restoreDamagedStock(formData: FormData) {
 
     if (
       error instanceof Error &&
-      error.message === "MAINTENANCE_REPORT_NOT_FOUND"
-    ) {
-      redirect(
-        `/dashboard/assets/${assetId}?error=restore_report_invalid`
-      );
-    }
-
-    if (
-      error instanceof Error &&
-      error.message === "MAINTENANCE_REPORT_UPDATE_FAILED"
+      (
+        error.message === "MAINTENANCE_REPORT_NOT_FOUND" ||
+        error.message === "MAINTENANCE_REPORT_UPDATE_FAILED" ||
+        error.message === "STOCK_LOCATION_NOT_FOUND"
+      )
     ) {
       redirect(
         `/dashboard/assets/${assetId}?error=restore_report_invalid`
@@ -869,7 +897,10 @@ export async function restoreDamagedStock(formData: FormData) {
       error instanceof Error &&
       (
         error.message === "STOCK_BALANCE_INVALID" ||
-        error.message === "DAMAGED_STOCK_INVALID"
+        error.message === "STOCK_LOCATION_BALANCE_INVALID" ||
+        error.message === "DAMAGED_STOCK_INVALID" ||
+        error.message === "STOCK_LOCATION_UPDATE_FAILED" ||
+        error.message === "ASSET_STOCK_UPDATE_FAILED"
       )
     ) {
       redirect(
@@ -893,14 +924,15 @@ export async function restoreDamagedStock(formData: FormData) {
 /**
  * PENGHAPUSAN ASET LANGSUNG
  *
- * Stok rusak diprioritaskan untuk dihapus.
- * Stok tersedia digunakan jika stok rusak tidak mencukupi.
+ * Stok rusak diprioritaskan.
+ * Jika stok rusak tidak mencukupi, gunakan stok tersedia.
  *
- * quantity asli tidak berubah.
- * disposedQuantity bertambah.
+ * Stok dapat diambil dari beberapa lokasi.
+ * quantity asli aset tidak berubah.
  */
 export async function disposeAsset(formData: FormData) {
   const user = await requireAssetUser();
+  const managedUnit = getManagedUnit(user.role);
 
   const assetId = String(
     formData.get("assetId") ?? ""
@@ -973,7 +1005,6 @@ export async function disposeAsset(formData: FormData) {
 
         validateStockBalance(previousStock);
 
-        // Aset individual hanya dapat dihapus satu unit.
         if (
           asset.trackingType === "INDIVIDUAL" &&
           (asset.quantity !== 1 || quantity !== 1)
@@ -981,10 +1012,43 @@ export async function disposeAsset(formData: FormData) {
           throw new Error("INDIVIDUAL_QUANTITY_INVALID");
         }
 
-        // Hanya stok tersedia dan rusak yang dapat dihapus.
-        const eligibleQuantity =
-          asset.availableQuantity +
-          asset.damagedQuantity;
+        // Ambil semua lokasi yang boleh dikelola pengguna.
+        // KEPALA_LAB dan KEPALA_TU tidak boleh mengambil
+        // stok dari unit lain atau lokasi UNASSIGNED.
+        const stockLocations =
+          await tx.assetStockLocation.findMany({
+            where: {
+              assetId,
+              ...(managedUnit
+                ? {
+                    room: {
+                      is: {
+                        managementUnit: managedUnit,
+                      },
+                    },
+                  }
+                : {}),
+            },
+            orderBy: {
+              locationKey: "asc",
+            },
+            select: {
+              id: true,
+              roomId: true,
+              locationKey: true,
+              availableQuantity: true,
+              damagedQuantity: true,
+            },
+          });
+
+        // Hitung stok yang boleh dihapus.
+        const eligibleQuantity = stockLocations.reduce(
+          (total, location) =>
+            total +
+            location.availableQuantity +
+            location.damagedQuantity,
+          0
+        );
 
         if (
           eligibleQuantity < 1 ||
@@ -993,60 +1057,160 @@ export async function disposeAsset(formData: FormData) {
           throw new Error("DISPOSAL_STOCK_INVALID");
         }
 
-        // Prioritaskan stok rusak.
-        const damagedToDispose = Math.min(
-          quantity,
-          asset.damagedQuantity
-        );
-
-        const availableToDispose =
-          quantity - damagedToDispose;
-
-        const nextStock: StockData = {
-          quantity: asset.quantity,
-          availableQuantity:
-            asset.availableQuantity - availableToDispose,
-          borrowedQuantity: asset.borrowedQuantity,
-          damagedQuantity:
-            asset.damagedQuantity - damagedToDispose,
-          maintenanceQuantity: asset.maintenanceQuantity,
-          disposedQuantity:
-            asset.disposedQuantity + quantity,
+        /**
+         * Alokasi penghapusan.
+         *
+         * Tahap pertama:
+         * Ambil stok rusak dari semua lokasi.
+         *
+         * Tahap kedua:
+         * Jika masih kurang, ambil stok tersedia.
+         */
+        type DisposalAllocation = {
+          stockLocationId: string;
+          roomId: string | null;
+          locationKey: string;
+          damagedQuantity: number;
+          availableQuantity: number;
         };
 
-        validateStockBalance(nextStock);
+        const allocationMap = new Map<
+          string,
+          DisposalAllocation
+        >();
 
-        const nextStatus = calculateAssetStatus(nextStock);
+        let remainingDamaged = quantity;
 
-        // Pengaman terhadap perubahan stok bersamaan.
-        const updatedAsset = await tx.asset.updateMany({
+        for (const location of stockLocations) {
+          if (remainingDamaged <= 0) {
+            break;
+          }
+
+          const allocated = Math.min(
+            location.damagedQuantity,
+            remainingDamaged
+          );
+
+          if (allocated <= 0) {
+            continue;
+          }
+
+          allocationMap.set(location.id, {
+            stockLocationId: location.id,
+            roomId: location.roomId,
+            locationKey: location.locationKey,
+            damagedQuantity: allocated,
+            availableQuantity: 0,
+          });
+
+          remainingDamaged -= allocated;
+        }
+
+        let remainingAvailable = remainingDamaged;
+
+        for (const location of stockLocations) {
+          if (remainingAvailable <= 0) {
+            break;
+          }
+
+          const allocated = Math.min(
+            location.availableQuantity,
+            remainingAvailable
+          );
+
+          if (allocated <= 0) {
+            continue;
+          }
+
+          const existing = allocationMap.get(location.id);
+
+          if (existing) {
+            existing.availableQuantity += allocated;
+          } else {
+            allocationMap.set(location.id, {
+              stockLocationId: location.id,
+              roomId: location.roomId,
+              locationKey: location.locationKey,
+              damagedQuantity: 0,
+              availableQuantity: allocated,
+            });
+          }
+
+          remainingAvailable -= allocated;
+        }
+
+        if (remainingAvailable !== 0) {
+          throw new Error("DISPOSAL_STOCK_INVALID");
+        }
+
+        const allocations = Array.from(
+          allocationMap.values()
+        );
+
+        const allocatedTotal = allocations.reduce(
+          (total, allocation) =>
+            total +
+            allocation.damagedQuantity +
+            allocation.availableQuantity,
+          0
+        );
+
+        if (allocatedTotal !== quantity) {
+          throw new Error("DISPOSAL_STOCK_INVALID");
+        }
+
+        // Perbarui setiap lokasi dan agregat aset
+        // melalui helper stok yang sama.
+        for (const allocation of allocations) {
+          const locationQuantity =
+            allocation.damagedQuantity +
+            allocation.availableQuantity;
+
+          await applyAssetStockChange(tx, {
+            assetId,
+            roomId: allocation.roomId,
+            changes: {
+              damagedQuantity:
+                -allocation.damagedQuantity,
+
+              availableQuantity:
+                -allocation.availableQuantity,
+
+              disposedQuantity: locationQuantity,
+            },
+          });
+        }
+
+        // Baca saldo agregat terakhir setelah seluruh alokasi.
+        const updatedAsset = await tx.asset.findUnique({
           where: {
-            id: asset.id,
-            ...getAssetScopeWhere(user.role),
-            quantity: asset.quantity,
-            availableQuantity: asset.availableQuantity,
-            damagedQuantity: asset.damagedQuantity,
-            disposedQuantity: asset.disposedQuantity,
-            borrowedQuantity: asset.borrowedQuantity,
-            maintenanceQuantity: asset.maintenanceQuantity,
+            id: assetId,
           },
-          data: {
-            availableQuantity: {
-              decrement: availableToDispose,
-            },
-            damagedQuantity: {
-              decrement: damagedToDispose,
-            },
-            disposedQuantity: {
-              increment: quantity,
-            },
-            status: nextStatus,
+          select: {
+            quantity: true,
+            availableQuantity: true,
+            borrowedQuantity: true,
+            damagedQuantity: true,
+            maintenanceQuantity: true,
+            disposedQuantity: true,
+            status: true,
           },
         });
 
-        if (updatedAsset.count !== 1) {
-          throw new Error("DISPOSAL_STOCK_INVALID");
+        if (!updatedAsset) {
+          throw new Error("ASSET_NOT_FOUND");
         }
+
+        const nextStock: StockData = {
+          quantity: updatedAsset.quantity,
+          availableQuantity: updatedAsset.availableQuantity,
+          borrowedQuantity: updatedAsset.borrowedQuantity,
+          damagedQuantity: updatedAsset.damagedQuantity,
+          maintenanceQuantity: updatedAsset.maintenanceQuantity,
+          disposedQuantity: updatedAsset.disposedQuantity,
+        };
+
+        validateStockBalance(nextStock);
 
         const now = new Date();
 
@@ -1061,7 +1225,6 @@ export async function disposeAsset(formData: FormData) {
             .slice(0, 8)
             .toUpperCase()}`;
 
-        // Simpan transaksi penghapusan permanen.
         const disposal = await tx.disposal.create({
           data: {
             disposalCode,
@@ -1073,11 +1236,14 @@ export async function disposeAsset(formData: FormData) {
             status: "COMPLETED",
             reason,
             items: {
-              create: {
+              create: allocations.map((allocation) => ({
                 assetId: asset.id,
-                quantity,
+                stockLocationId: allocation.stockLocationId,
+                quantity:
+                  allocation.damagedQuantity +
+                  allocation.availableQuantity,
                 conditionNotes: conditionNotes || null,
-              },
+              })),
             },
           },
           select: {
@@ -1086,7 +1252,18 @@ export async function disposeAsset(formData: FormData) {
           },
         });
 
-        // Audit Log dalam transaksi yang sama.
+        const damagedDisposed = allocations.reduce(
+          (total, allocation) =>
+            total + allocation.damagedQuantity,
+          0
+        );
+
+        const availableDisposed = allocations.reduce(
+          (total, allocation) =>
+            total + allocation.availableQuantity,
+          0
+        );
+
         await createAuditLog(
           {
             userId: user.id,
@@ -1099,12 +1276,19 @@ export async function disposeAsset(formData: FormData) {
             },
             newValues: {
               ...nextStock,
-              status: nextStatus,
+              status: updatedAsset.status,
               disposalId: disposal.id,
               disposalCode: disposal.disposalCode,
               disposalQuantity: quantity,
-              damagedDisposed: damagedToDispose,
-              availableDisposed: availableToDispose,
+              damagedDisposed,
+              availableDisposed,
+              allocations: allocations.map((allocation) => ({
+                stockLocationId: allocation.stockLocationId,
+                roomId: allocation.roomId,
+                locationKey: allocation.locationKey,
+                damagedQuantity: allocation.damagedQuantity,
+                availableQuantity: allocation.availableQuantity,
+              })),
               reason,
               conditionNotes: conditionNotes || null,
             },
@@ -1135,7 +1319,13 @@ export async function disposeAsset(formData: FormData) {
 
     if (
       error instanceof Error &&
-      error.message === "DISPOSAL_STOCK_INVALID"
+      (
+        error.message === "DISPOSAL_STOCK_INVALID" ||
+        error.message === "STOCK_BALANCE_INVALID" ||
+        error.message === "STOCK_LOCATION_BALANCE_INVALID" ||
+        error.message === "STOCK_LOCATION_UPDATE_FAILED" ||
+        error.message === "ASSET_STOCK_UPDATE_FAILED"
+      )
     ) {
       redirect("/dashboard/assets?error=dispose_stock_invalid");
     }
@@ -1152,5 +1342,3 @@ export async function disposeAsset(formData: FormData) {
 
   redirect("/dashboard/assets?success=disposed");
 }
-
-

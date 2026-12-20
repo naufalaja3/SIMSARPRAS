@@ -1,3 +1,4 @@
+
 import { connection } from "next/server";
 import Link from "next/link";
 import { ArrowLeft, ClipboardPlus } from "lucide-react";
@@ -6,6 +7,7 @@ import { prisma } from "@/src/lib/prisma";
 import {
   requireAssetUser,
   getAssetScopeWhere,
+  getManagedUnit,
 } from "@/src/lib/asset-access";
 import MaintenanceCreateForm from "./maintenance-create-form";
 
@@ -17,6 +19,7 @@ type CreateMaintenancePageProps = {
 
 const ERROR_MESSAGES: Record<string, string> = {
   asset_required: "Silakan pilih barang inventaris.",
+  location_required: "Silakan pilih lokasi stok barang.",
   description_invalid: "Deskripsi kerusakan minimal 5 karakter.",
   description_too_long: "Deskripsi kerusakan maksimal 5.000 karakter.",
   severity_invalid: "Tingkat kerusakan tidak valid.",
@@ -26,7 +29,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   active_report_exists:
     "Barang ini masih memiliki laporan kerusakan yang aktif.",
   insufficient_stock:
-    "Jumlah barang yang dilaporkan melebihi stok yang tersedia dan tercatat rusak.",
+    "Jumlah barang yang dilaporkan melebihi stok yang tersedia dan tercatat rusak di lokasi tersebut.",
   stock_invalid:
     "Data stok barang tidak konsisten. Periksa kembali data inventaris.",
   create_failed:
@@ -46,31 +49,64 @@ export default async function CreateMaintenancePage({
       "Terjadi kesalahan saat membuat laporan."
     : null;
 
+  const managedUnit = getManagedUnit(user.role);
+
+  const stockLocationWhere = {
+    OR: [
+      {
+        availableQuantity: {
+          gt: 0,
+        },
+      },
+      {
+        damagedQuantity: {
+          gt: 0,
+        },
+      },
+    ],
+    ...(managedUnit
+      ? {
+          room: {
+            managementUnit: managedUnit,
+          },
+        }
+      : {}),
+  };
+
   const assets = await prisma.asset.findMany({
     where: {
       ...getAssetScopeWhere(user.role),
-      OR: [
-        {
-          availableQuantity: {
-            gt: 0,
-          },
-        },
-        {
-          damagedQuantity: {
-            gt: 0,
-          },
-        },
-      ],
+      stockLocations: {
+        some: stockLocationWhere,
+      },
     },
     select: {
       id: true,
       assetCode: true,
       name: true,
       trackingType: true,
-      quantity: true,
-      availableQuantity: true,
-      damagedQuantity: true,
-      condition: true,
+      stockLocations: {
+        where: stockLocationWhere,
+        select: {
+          id: true,
+          roomId: true,
+          availableQuantity: true,
+          damagedQuantity: true,
+          room: {
+            select: {
+              name: true,
+              building: {
+                select: {
+                  name: true,
+                },
+              },
+            },
+          },
+        },
+        orderBy: {
+          locationKey: "asc",
+        },
+      },
     },
     orderBy: {
       name: "asc",
@@ -117,7 +153,7 @@ export default async function CreateMaintenancePage({
               Informasi Kerusakan
             </h2>
             <p className="text-sm text-gray-500">
-              Lengkapi informasi barang dan kerusakannya.
+              Pilih barang dan lokasi stok yang mengalami kerusakan.
             </p>
           </div>
         </div>

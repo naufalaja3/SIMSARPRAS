@@ -10,6 +10,9 @@ import {
   Eye,
   Pencil,
   ImageIcon,
+  Search,
+  RotateCcw,
+  SlidersHorizontal,
 } from "lucide-react";
 
 import { prisma } from "@/src/lib/prisma";
@@ -23,9 +26,10 @@ type RoomsManagementUnit = "LABORATORIUM" | "TU";
 type AssetsPageProps = {
   searchParams: Promise<{
     search?: string;
-    category?: string;
     condition?: string;
     status?: string;
+    building?: string;
+    room?: string;
   }>;
 };
 
@@ -57,9 +61,10 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
   const params = await searchParams;
 
   const search = params.search?.trim() ?? "";
-  const categoryId = params.category ?? "";
   const condition = params.condition ?? "";
   const status = params.status ?? "";
+  const requestedBuildingId = params.building ?? "";
+  const requestedRoomId = params.room ?? "";
 
   const validCondition = allowedConditions.includes(condition)
     ? condition
@@ -69,10 +74,100 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
     ? status
     : "";
 
-  // Aset yang sudah dihapus sepenuhnya tidak ditampilkan.
-  // Aset yang hanya dihapus sebagian tetap ditampilkan.
+  const buildings = await prisma.building.findMany({
+    where: managedUnit
+      ? {
+          rooms: {
+            some: {
+              managementUnit: managedUnit,
+            },
+          },
+        }
+      : {},
+    orderBy: {
+      name: "asc",
+    },
+    select: {
+      id: true,
+      name: true,
+    },
+  });
+
+  const validBuildingId = buildings.some(
+    (building) => building.id === requestedBuildingId,
+  )
+    ? requestedBuildingId
+    : "";
+
+  const rooms = await prisma.room.findMany({
+    where: {
+      ...(validBuildingId
+        ? {
+            buildingId: validBuildingId,
+          }
+        : {}),
+      ...(managedUnit
+        ? {
+            managementUnit: managedUnit,
+          }
+        : {}),
+    },
+    orderBy: [
+      {
+        building: {
+          name: "asc",
+        },
+      },
+      {
+        name: "asc",
+      },
+    ],
+    select: {
+      id: true,
+      name: true,
+      buildingId: true,
+    },
+  });
+
+  const validRoomId = rooms.some(
+    (room) => room.id === requestedRoomId,
+  )
+    ? requestedRoomId
+    : "";
+
+  const locationWhere =
+    validBuildingId || validRoomId
+      ? {
+          placements: {
+            some: {
+              endDate: null,
+              room: {
+                is: {
+                  ...(validBuildingId
+                    ? {
+                        buildingId: validBuildingId,
+                      }
+                    : {}),
+                  ...(validRoomId
+                    ? {
+                        id: validRoomId,
+                      }
+                    : {}),
+                  ...(managedUnit
+                    ? {
+                        managementUnit: managedUnit,
+                      }
+                    : {}),
+                },
+              },
+            },
+          },
+        }
+      : {};
+
   const assetWhere = {
     ...assetScope,
+    ...locationWhere,
 
     status: {
       not: "DISPOSED" as const,
@@ -89,8 +184,6 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
           ],
         }
       : {}),
-
-    ...(categoryId ? { categoryId } : {}),
 
     ...(validCondition
       ? {
@@ -117,15 +210,12 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
     availableAssets,
     borrowedAssets,
     maintenanceAssets,
-    categories,
   ] = await Promise.all([
     prisma.asset.findMany({
       where: assetWhere,
-
       orderBy: {
         createdAt: "desc",
       },
-
       include: {
         category: {
           select: {
@@ -133,7 +223,6 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
             code: true,
           },
         },
-
         placements: {
           where: {
             endDate: null,
@@ -184,32 +273,6 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
         status: "MAINTENANCE",
       },
     }),
-
-    prisma.category.findMany({
-      where: managedUnit
-        ? {
-            assets: {
-              some: {
-                ...assetScope,
-                status: { not: "DISPOSED" },
-              },
-            },
-          }
-        : {
-            assets: {
-              some: {
-                status: { not: "DISPOSED" },
-              },
-            },
-          },
-      orderBy: {
-        name: "asc",
-      },
-      select: {
-        id: true,
-        name: true,
-      },
-    }),
   ]);
 
   const conditionLabels: Record<string, string> = {
@@ -237,11 +300,19 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
   };
 
   const hasFilters = Boolean(
-    search || categoryId || validCondition || validStatus
+    search ||
+      validCondition ||
+      validStatus ||
+      validBuildingId ||
+      validRoomId,
   );
 
-  const selectedCategory = categories.find(
-    (category) => category.id === categoryId
+  const selectedBuilding = buildings.find(
+    (building) => building.id === validBuildingId,
+  );
+
+  const selectedRoom = rooms.find(
+    (room) => room.id === validRoomId,
   );
 
   const roleDescriptions: Record<string, string> = {
@@ -314,55 +385,114 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
 
       {/* Daftar Inventaris */}
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-        <div className="border-b border-gray-200 px-5 py-4">
-          <h2 className="font-semibold text-gray-900">
-            Daftar Inventaris
-          </h2>
+        <div className="border-b border-gray-200 px-5 py-5">
+          <div>
+            <h2 className="font-semibold text-gray-900">
+              Daftar Inventaris
+            </h2>
 
-          <p className="mt-1 text-sm text-gray-500">
-            Barang yang dapat diakses berdasarkan unit pengelolaan.
-          </p>
+            <p className="mt-1 text-sm text-gray-500">
+              Barang yang dapat diakses berdasarkan unit pengelolaan.
+            </p>
+          </div>
 
+          
+          
           {/* Search dan Filter */}
-          <div className="mt-5 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+          <div className="mt-5 rounded-xl border border-gray-200 bg-gray-50/70 p-4">
             <form
               action="/dashboard/assets"
               method="GET"
-              className="flex flex-col gap-3 lg:flex-row lg:items-center"
+              className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 xl:grid-cols-6"
             >
-              <div className="min-w-0 flex-1">
-                <input
-                  type="text"
-                  name="search"
-                  defaultValue={search}
-                  placeholder="Cari nama, kode, merek, model, atau nomor seri..."
-                  className="h-[52px] w-full rounded-xl border border-gray-300 bg-white px-5 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                />
+              {/* Pencarian */}
+              <div className="xl:col-span-2">
+                <label
+                  htmlFor="asset-search"
+                  className="mb-1.5 block text-xs font-semibold text-gray-600"
+                >
+                  Pencarian
+                </label>
+
+                <div className="relative">
+                  <Search
+                    size={17}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+                  />
+
+                  <input
+                    id="asset-search"
+                    type="text"
+                    name="search"
+                    defaultValue={search}
+                    placeholder="Cari nama atau kode barang..."
+                    className="h-11 w-full rounded-lg border border-gray-300 bg-white pl-9 pr-3 text-sm text-gray-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                </div>
               </div>
 
-              <div className="w-full lg:w-[160px]">
-                <select
-                  name="category"
-                  defaultValue={categoryId}
-                  aria-label="Filter kategori"
-                  className="h-[52px] w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              {/* Gedung */}
+              <div>
+                <label
+                  htmlFor="asset-building"
+                  className="mb-1.5 block text-xs font-semibold text-gray-600"
                 >
-                  <option value="">Semua Kategori</option>
+                  Gedung
+                </label>
 
-                  {categories.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.name}
+                <select
+                  id="asset-building"
+                  name="building"
+                  defaultValue={validBuildingId}
+                  className="h-11 w-full rounded-lg border border-gray-300 bg-white px-2.5 text-sm text-gray-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                >
+                  <option value="">Semua Gedung</option>
+                  {buildings.map((building) => (
+                    <option key={building.id} value={building.id}>
+                      {building.name}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="w-full lg:w-[145px]">
+              {/* Ruangan */}
+              <div>
+                <label
+                  htmlFor="asset-room"
+                  className="mb-1.5 block text-xs font-semibold text-gray-600"
+                >
+                  Ruangan
+                </label>
+
                 <select
+                  id="asset-room"
+                  name="room"
+                  defaultValue={validRoomId}
+                  className="h-11 w-full rounded-lg border border-gray-300 bg-white px-2.5 text-sm text-gray-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                >
+                  <option value="">Semua Ruangan</option>
+                  {rooms.map((room) => (
+                    <option key={room.id} value={room.id}>
+                      {room.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Kondisi */}
+              <div>
+                <label
+                  htmlFor="asset-condition"
+                  className="mb-1.5 block text-xs font-semibold text-gray-600"
+                >
+                  Kondisi
+                </label>
+
+                <select
+                  id="asset-condition"
                   name="condition"
                   defaultValue={validCondition}
-                  aria-label="Filter kondisi"
-                  className="h-[52px] w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  className="h-11 w-full rounded-lg border border-gray-300 bg-white px-2.5 text-sm text-gray-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 >
                   <option value="">Semua Kondisi</option>
                   <option value="GOOD">Baik</option>
@@ -371,12 +501,20 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                 </select>
               </div>
 
-              <div className="w-full lg:w-[145px]">
+              {/* Status */}
+              <div>
+                <label
+                  htmlFor="asset-status"
+                  className="mb-1.5 block text-xs font-semibold text-gray-600"
+                >
+                  Status
+                </label>
+
                 <select
+                  id="asset-status"
                   name="status"
                   defaultValue={validStatus}
-                  aria-label="Filter status"
-                  className="h-[52px] w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  className="h-11 w-full rounded-lg border border-gray-300 bg-white px-2.5 text-sm text-gray-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 >
                   <option value="">Semua Status</option>
                   <option value="AVAILABLE">Tersedia</option>
@@ -385,52 +523,63 @@ async function AssetsContent({ searchParams }: AssetsPageProps) {
                 </select>
               </div>
 
-              <button
-                type="submit"
-                className="h-[52px] rounded-xl bg-blue-600 px-6 text-sm font-semibold text-white transition hover:bg-blue-700"
-              >
-                Cari
-              </button>
+              {/* Tombol */}
+              <div className="flex gap-2 sm:col-span-2 xl:col-span-6 xl:justify-end">
+                <Link
+                  href="/dashboard/assets"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-4 text-sm font-semibold text-gray-700 transition hover:bg-gray-100"
+                >
+                  <RotateCcw size={15} />
+                  Reset
+                </Link>
 
-              <Link
-                href="/dashboard/assets"
-                className="flex h-[52px] items-center justify-center rounded-xl border border-gray-300 px-5 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
-              >
-                Reset
-              </Link>
+                <button
+                  type="submit"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white transition hover:bg-blue-700"
+                >
+                  <Search size={16} />
+                  Cari
+                </button>
+              </div>
             </form>
           </div>
 
+
           {/* Informasi Hasil */}
           {hasFilters && (
-            <div className="mt-4 rounded-lg bg-blue-50 px-4 py-3 text-sm text-blue-800">
-              Menampilkan{" "}
-              <strong>{assets.length}</strong> barang dari{" "}
-              <strong>{totalAssets}</strong> total inventaris.
+            <div className="mt-4 flex flex-col gap-1 rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4">
+              <span>
+                Menampilkan <strong>{assets.length}</strong> barang
+                dari <strong>{totalAssets}</strong> total inventaris.
+              </span>
 
               {search && (
                 <span>
-                  {" "}Kata kunci: <strong>{search}</strong>.
+                  Pencarian: <strong>{search}</strong>
                 </span>
               )}
 
-              {selectedCategory && (
+              {selectedBuilding && (
                 <span>
-                  {" "}Kategori: <strong>{selectedCategory.name}</strong>.
+                  Gedung: <strong>{selectedBuilding.name}</strong>
+                </span>
+              )}
+
+              {selectedRoom && (
+                <span>
+                  Ruangan: <strong>{selectedRoom.name}</strong>
                 </span>
               )}
 
               {validCondition && (
                 <span>
-                  {" "}Kondisi:{" "}
-                  <strong>{conditionLabels[validCondition]}</strong>.
+                  Kondisi: <strong>{conditionLabels[validCondition]}</strong>
                 </span>
               )}
 
               {validStatus && (
                 <span>
-                  {" "}Status:{" "}
-                  <strong>{statusLabels[validStatus]}</strong>.
+                  Status: <strong>{statusLabels[validStatus]}</strong>
                 </span>
               )}
             </div>

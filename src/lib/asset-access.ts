@@ -84,6 +84,21 @@ export function getManagedUnit(
 // ASSET ACCESS SCOPE
 // ==========================================
 
+/**
+ * Membatasi akses aset berdasarkan lokasi stok aktif.
+ *
+ * WAKASEK_SARPRAS:
+ * - Dapat mengakses semua aset.
+ *
+ * KEPALA_LAB:
+ * - Hanya aset yang memiliki stok di ruang LABORATORIUM.
+ *
+ * KEPALA_TU:
+ * - Hanya aset yang memiliki stok di ruang TU.
+ *
+ * Stok UNASSIGNED tidak dapat diakses oleh
+ * KEPALA_LAB maupun KEPALA_TU.
+ */
 export function getAssetScopeWhere(role: AppUserRole) {
   const managedUnit = getManagedUnit(role);
 
@@ -92,9 +107,8 @@ export function getAssetScopeWhere(role: AppUserRole) {
   }
 
   return {
-    placements: {
+    stockLocations: {
       some: {
-        endDate: null,
         room: {
           managementUnit: managedUnit,
         },

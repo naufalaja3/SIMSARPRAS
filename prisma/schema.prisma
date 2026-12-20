@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -17,7 +16,7 @@ enum UserRole {
   KEPALA_LAB
   KEPALA_TU
 
-  // Role lama dipertahankan untuk migrasi data historis.
+  // Role lama dipertahankan untuk histori.
   ADMIN
   SARPRAS
   TEACHER
@@ -226,9 +225,13 @@ model Room {
   building        Building @relation(fields: [buildingId], references: [id], onDelete: Restrict)
   responsibleUser User?    @relation("RoomResponsible", fields: [responsibleUserId], references: [id], onDelete: SetNull)
 
-  placements           AssetPlacement[]
-  sourceMutations      MutationItem[]   @relation("MutationSourceRoom")
-  destinationMutations MutationItem[]   @relation("MutationDestinationRoom")
+  // Relasi penempatan dan stok aset
+  placements     AssetPlacement[]
+  stockLocations AssetStockLocation[]
+
+  // Relasi mutasi
+  sourceMutations      MutationItem[] @relation("MutationSourceRoom")
+  destinationMutations MutationItem[] @relation("MutationDestinationRoom")
 
   @@index([buildingId])
   @@index([responsibleUserId])
@@ -256,7 +259,7 @@ model Asset {
   acquisitionSource String?   @map("acquisition_source") @db.VarChar(150)
   acquisitionCost   Decimal?  @map("acquisition_cost") @db.Decimal(15, 2)
 
-  // Pengelolaan jumlah dan stok
+  // Jumlah stok keseluruhan (agregat)
   quantity            Int @default(1)
   availableQuantity   Int @default(1) @map("available_quantity")
   borrowedQuantity    Int @default(0) @map("borrowed_quantity")
@@ -264,7 +267,7 @@ model Asset {
   maintenanceQuantity Int @default(0) @map("maintenance_quantity")
   disposedQuantity    Int @default(0) @map("disposed_quantity")
 
-  // Kondisi dan status untuk inventaris individual
+  // Kondisi dan status untuk aset individual
   condition AssetCondition @default(GOOD)
   status    AssetStatus    @default(AVAILABLE)
 
@@ -276,7 +279,11 @@ model Asset {
   category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   creator  User     @relation("AssetCreator", fields: [createdBy], references: [id], onDelete: Restrict)
 
-  placements         AssetPlacement[]
+  // Relasi penempatan dan stok
+  placements     AssetPlacement[]
+  stockLocations AssetStockLocation[]
+
+  // Relasi transaksi
   borrowingItems     BorrowingItem[]
   maintenanceReports MaintenanceReport[]
   mutationItems      MutationItem[]
@@ -315,7 +322,52 @@ model AssetPlacement {
 }
 
 // ==========================================
-// 7. BORROWINGS
+// 7. ASSET STOCK LOCATIONS
+// ==========================================
+
+model AssetStockLocation {
+  id      String  @id @default(uuid()) @db.Char(36)
+  assetId String  @map("asset_id") @db.Char(36)
+  roomId  String? @map("room_id") @db.Char(36)
+
+  // ROOM:<roomId> atau UNASSIGNED
+  locationKey String @map("location_key") @db.VarChar(50)
+
+  // Stok tersedia
+  availableQuantity Int @default(0) @map("available_quantity")
+
+  // Stok sedang dipinjam
+  borrowedQuantity Int @default(0) @map("borrowed_quantity")
+
+  // Stok rusak
+  damagedQuantity Int @default(0) @map("damaged_quantity")
+
+  // Stok dalam pemeliharaan
+  maintenanceQuantity Int @default(0) @map("maintenance_quantity")
+
+  // Stok sudah dihapuskan
+  disposedQuantity Int @default(0) @map("disposed_quantity")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  asset Asset @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  room  Room? @relation(fields: [roomId], references: [id], onDelete: Restrict)
+
+  // Relasi transaksi berdasarkan lokasi stok
+  borrowingItems     BorrowingItem[]
+  maintenanceReports MaintenanceReport[]
+  disposalItems      DisposalItem[]
+
+  // Satu aset hanya mempunyai satu catatan untuk setiap locationKey
+  @@unique([assetId, locationKey])
+  @@index([assetId])
+  @@index([roomId])
+  @@map("asset_stock_locations")
+}
+
+// ==========================================
+// 8. BORROWINGS
 // ==========================================
 
 model Borrowing {
@@ -324,13 +376,13 @@ model Borrowing {
   // Relasi peminjam lama untuk mempertahankan histori
   borrowerId String? @map("borrower_id") @db.Char(36)
 
-  // Petugas penyetuju transaksi lama
+  // Petugas penyetuju transaksi
   approvedBy String? @map("approved_by") @db.Char(36)
 
-  // Petugas yang mencatat transaksi baru
+  // Petugas yang mencatat transaksi
   recordedBy String? @map("recorded_by") @db.Char(36)
 
-  // Identitas peminjam baru
+  // Identitas peminjam
   borrowerName        String  @default("") @map("borrower_name") @db.VarChar(150)
   borrowerDetails     String? @map("borrower_details") @db.Text
   borrowerInstitution String? @map("borrower_institution") @db.VarChar(150)
@@ -345,9 +397,7 @@ model Borrowing {
   rejectionReason    String?         @map("rejection_reason") @db.Text
 
   borrower User? @relation("Borrower", fields: [borrowerId], references: [id], onDelete: Restrict)
-
   approver User? @relation("BorrowingApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
-
   recorder User? @relation("BorrowingRecorder", fields: [recordedBy], references: [id], onDelete: Restrict)
 
   items BorrowingItem[]
@@ -361,7 +411,7 @@ model Borrowing {
 }
 
 // ==========================================
-// 8. BORROWING ITEMS
+// 9. BORROWING ITEMS
 // ==========================================
 
 model BorrowingItem {
@@ -369,15 +419,19 @@ model BorrowingItem {
   borrowingId String @map("borrowing_id") @db.Char(36)
   assetId     String @map("asset_id") @db.Char(36)
 
+  // Lokasi stok asal barang yang dipinjam
+  stockLocationId String @map("stock_location_id") @db.Char(36)
+
   // Jumlah barang dipinjam
   quantity Int @default(1)
 
   // Jumlah barang dikembalikan
   returnedQuantity Int @default(0) @map("returned_quantity")
 
-  // Rincian kondisi barang yang dikembalikan
+  // Barang yang dikembalikan dalam kondisi rusak
   returnedDamagedQuantity Int @default(0) @map("returned_damaged_quantity")
 
+  // Barang yang dikembalikan dan perlu pemeliharaan
   returnedMaintenanceQuantity Int @default(0) @map("returned_maintenance_quantity")
 
   conditionBefore AssetCondition  @map("condition_before")
@@ -386,45 +440,53 @@ model BorrowingItem {
   returnedAt DateTime? @map("returned_at") @db.DateTime(3)
   notes      String?   @db.Text
 
-  borrowing Borrowing @relation(fields: [borrowingId], references: [id], onDelete: Restrict)
-  asset     Asset     @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  borrowing     Borrowing          @relation(fields: [borrowingId], references: [id], onDelete: Restrict)
+  asset         Asset              @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  stockLocation AssetStockLocation @relation(fields: [stockLocationId], references: [id], onDelete: Restrict)
 
   @@index([borrowingId])
   @@index([assetId])
+  @@index([stockLocationId])
   @@index([returnedAt])
   @@map("borrowing_items")
 }
 
 // ==========================================
-// 9. MAINTENANCE REPORTS
+// 10. MAINTENANCE REPORTS
 // ==========================================
 
 model MaintenanceReport {
-  id          String              @id @default(uuid()) @db.Char(36)
-  assetId     String              @map("asset_id") @db.Char(36)
-  reporterId  String              @map("reporter_id") @db.Char(36)
-  reportCode  String              @unique @map("report_code") @db.VarChar(50)
-  description String              @db.Text
-  severity    MaintenanceSeverity
-  status      MaintenanceStatus   @default(REPORTED)
-  quantity    Int                 @default(1)
-  restoredQuantity Int @default(0) @map("restored_quantity")
-  reportedAt  DateTime            @default(now()) @map("reported_at") @db.DateTime(3)
-  completedAt DateTime?           @map("completed_at") @db.DateTime(3)
+  id         String @id @default(uuid()) @db.Char(36)
+  assetId    String @map("asset_id") @db.Char(36)
+  reporterId String @map("reporter_id") @db.Char(36)
 
-  asset    Asset @relation(fields: [assetId], references: [id], onDelete: Restrict)
-  reporter User  @relation("MaintenanceReporter", fields: [reporterId], references: [id], onDelete: Restrict)
+  // Lokasi stok yang sedang dipelihara
+  stockLocationId String @map("stock_location_id") @db.Char(36)
+
+  reportCode       String              @unique @map("report_code") @db.VarChar(50)
+  description      String              @db.Text
+  severity         MaintenanceSeverity
+  status           MaintenanceStatus   @default(REPORTED)
+  quantity         Int                 @default(1)
+  restoredQuantity Int                 @default(0) @map("restored_quantity")
+  reportedAt       DateTime            @default(now()) @map("reported_at") @db.DateTime(3)
+  completedAt      DateTime?           @map("completed_at") @db.DateTime(3)
+
+  asset         Asset              @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  reporter      User               @relation("MaintenanceReporter", fields: [reporterId], references: [id], onDelete: Restrict)
+  stockLocation AssetStockLocation @relation(fields: [stockLocationId], references: [id], onDelete: Restrict)
 
   histories MaintenanceHistory[]
 
   @@index([assetId])
   @@index([reporterId])
+  @@index([stockLocationId])
   @@index([status])
   @@map("maintenance_reports")
 }
 
 // ==========================================
-// 10. MAINTENANCE HISTORIES
+// 11. MAINTENANCE HISTORIES
 // ==========================================
 
 model MaintenanceHistory {
@@ -448,7 +510,7 @@ model MaintenanceHistory {
 }
 
 // ==========================================
-// 11. MUTATIONS
+// 12. MUTATIONS
 // ==========================================
 
 model Mutation {
@@ -473,7 +535,7 @@ model Mutation {
 }
 
 // ==========================================
-// 12. MUTATION ITEMS
+// 13. MUTATION ITEMS
 // ==========================================
 
 model MutationItem {
@@ -482,7 +544,11 @@ model MutationItem {
   assetId    String  @map("asset_id") @db.Char(36)
   fromRoomId String? @map("from_room_id") @db.Char(36)
   toRoomId   String? @map("to_room_id") @db.Char(36)
-  notes      String? @db.Text
+
+  // Jumlah aset yang dipindahkan
+  quantity Int @default(1)
+
+  notes String? @db.Text
 
   mutation Mutation @relation(fields: [mutationId], references: [id], onDelete: Restrict)
   asset    Asset    @relation(fields: [assetId], references: [id], onDelete: Restrict)
@@ -498,7 +564,7 @@ model MutationItem {
 }
 
 // ==========================================
-// 13. VENDORS
+// 14. VENDORS
 // ==========================================
 
 model Vendor {
@@ -516,7 +582,7 @@ model Vendor {
 }
 
 // ==========================================
-// 14. PROCUREMENTS
+// 15. PROCUREMENTS
 // ==========================================
 
 model Procurement {
@@ -546,7 +612,7 @@ model Procurement {
 }
 
 // ==========================================
-// 15. PROCUREMENT ITEMS
+// 16. PROCUREMENT ITEMS
 // ==========================================
 
 model ProcurementItem {
@@ -568,21 +634,21 @@ model ProcurementItem {
 }
 
 // ==========================================
-// 16. DISPOSALS
+// 17. DISPOSALS
 // ==========================================
 
 model Disposal {
-  id           String         @id @default(uuid()) @db.Char(36)
-  requestedBy  String         @map("requested_by") @db.Char(36)
-  approvedBy   String?        @map("approved_by") @db.Char(36)
-  disposalCode String         @unique @map("disposal_code") @db.VarChar(50)
-  rejectionReason String? @map("rejection_reason") @db.Text
-  requestDate  DateTime       @map("request_date") @db.Date
-  approvalDate DateTime?      @map("approval_date") @db.Date
-  completedAt  DateTime?      @map("completed_at") @db.DateTime(3)
-  status       DisposalStatus @default(PENDING)
-  reason       String         @db.Text
-  documentUrl  String?        @map("document_url") @db.VarChar(500)
+  id              String         @id @default(uuid()) @db.Char(36)
+  requestedBy     String         @map("requested_by") @db.Char(36)
+  approvedBy      String?        @map("approved_by") @db.Char(36)
+  disposalCode    String         @unique @map("disposal_code") @db.VarChar(50)
+  rejectionReason String?        @map("rejection_reason") @db.Text
+  requestDate     DateTime       @map("request_date") @db.Date
+  approvalDate    DateTime?      @map("approval_date") @db.Date
+  completedAt     DateTime?      @map("completed_at") @db.DateTime(3)
+  status          DisposalStatus @default(PENDING)
+  reason          String         @db.Text
+  documentUrl     String?        @map("document_url") @db.VarChar(500)
 
   requester User  @relation("DisposalRequester", fields: [requestedBy], references: [id], onDelete: Restrict)
   approver  User? @relation("DisposalApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
@@ -596,28 +662,32 @@ model Disposal {
 }
 
 // ==========================================
-// 17. DISPOSAL ITEMS
+// 18. DISPOSAL ITEMS
 // ==========================================
 
-
 model DisposalItem {
-  id             String  @id @default(uuid()) @db.Char(36)
-  disposalId     String  @map("disposal_id") @db.Char(36)
-  assetId        String  @map("asset_id") @db.Char(36)
+  id         String @id @default(uuid()) @db.Char(36)
+  disposalId String @map("disposal_id") @db.Char(36)
+  assetId    String @map("asset_id") @db.Char(36)
+
+  // Lokasi stok asal barang yang dihapuskan
+  stockLocationId String @map("stock_location_id") @db.Char(36)
+
   quantity       Int     @default(1)
   conditionNotes String? @map("condition_notes") @db.Text
 
-  disposal Disposal @relation(fields: [disposalId], references: [id], onDelete: Restrict)
-  asset    Asset    @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  disposal      Disposal           @relation(fields: [disposalId], references: [id], onDelete: Restrict)
+  asset         Asset              @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  stockLocation AssetStockLocation @relation(fields: [stockLocationId], references: [id], onDelete: Restrict)
 
   @@index([disposalId])
   @@index([assetId])
+  @@index([stockLocationId])
   @@map("disposal_items")
 }
 
-
 // ==========================================
-// 18. NOTIFICATIONS
+// 19. NOTIFICATIONS
 // ==========================================
 
 model Notification {
@@ -637,7 +707,7 @@ model Notification {
 }
 
 // ==========================================
-// 19. AUDIT LOGS
+// 20. AUDIT LOGS
 // ==========================================
 
 model AuditLog {
@@ -660,7 +730,7 @@ model AuditLog {
 }
 
 // ==========================================
-// 20. SCHOOL SETTINGS
+// 21. SCHOOL SETTINGS
 // ==========================================
 
 model SchoolSetting {

@@ -10,10 +10,18 @@ type AssetOption = {
   assetCode: string;
   name: string;
   trackingType: "INDIVIDUAL" | "QUANTITY";
-  quantity: number;
-  availableQuantity: number;
-  damagedQuantity: number;
-  condition: "GOOD" | "MINOR_DAMAGE" | "MAJOR_DAMAGE";
+  stockLocations: {
+    id: string;
+    roomId: string | null;
+    availableQuantity: number;
+    damagedQuantity: number;
+    room: {
+      name: string;
+      building: {
+        name: string;
+      };
+    } | null;
+  }[];
 };
 
 type MaintenanceCreateFormProps = {
@@ -24,24 +32,30 @@ export default function MaintenanceCreateForm({
   assets,
 }: MaintenanceCreateFormProps) {
   const [selectedAssetId, setSelectedAssetId] = useState("");
+  const [selectedLocationId, setSelectedLocationId] = useState("");
   const [quantity, setQuantity] = useState("1");
 
   const selectedAsset = assets.find(
     (asset) => asset.id === selectedAssetId
   );
 
+  const selectedLocation = selectedAsset?.stockLocations.find(
+    (location) => location.id === selectedLocationId
+  );
+
   const isIndividual =
     selectedAsset?.trackingType === "INDIVIDUAL";
 
-  const maxQuantity = selectedAsset
-    ? selectedAsset.availableQuantity +
-      selectedAsset.damagedQuantity
+  const maxQuantity = selectedLocation
+    ? selectedLocation.availableQuantity +
+      selectedLocation.damagedQuantity
     : undefined;
 
   const numericQuantity = Number(quantity);
 
   const isQuantityInvalid =
     !!selectedAsset &&
+    !!selectedLocation &&
     !isIndividual &&
     (
       quantity.trim() === "" ||
@@ -51,7 +65,7 @@ export default function MaintenanceCreateForm({
     );
 
   const isExceedingStock =
-    !!selectedAsset &&
+    !!selectedLocation &&
     !isIndividual &&
     quantity.trim() !== "" &&
     Number.isFinite(numericQuantity) &&
@@ -59,7 +73,23 @@ export default function MaintenanceCreateForm({
 
   function handleAssetChange(assetId: string) {
     setSelectedAssetId(assetId);
+    setSelectedLocationId("");
     setQuantity("1");
+  }
+
+  function handleLocationChange(locationId: string) {
+    setSelectedLocationId(locationId);
+    setQuantity("1");
+  }
+
+  function getLocationLabel(
+    location: AssetOption["stockLocations"][number]
+  ) {
+    if (!location.room) {
+      return "Belum ditempatkan (Stok tanpa lokasi)";
+    }
+
+    return `${location.room.building.name} - ${location.room.name}`;
   }
 
   return (
@@ -88,22 +118,85 @@ export default function MaintenanceCreateForm({
 
           {assets.map((asset) => (
             <option key={asset.id} value={asset.id}>
-              {asset.assetCode} - {asset.name} (
-              {asset.trackingType === "QUANTITY"
-                ? `Tersedia: ${asset.availableQuantity}, Rusak: ${asset.damagedQuantity}`
-                : asset.damagedQuantity > 0
-                  ? "Sudah tercatat rusak"
-                  : "Barang individual"}
-              )
+              {asset.assetCode} - {asset.name}
             </option>
           ))}
         </select>
 
         {assets.length === 0 && (
           <p className="text-sm text-amber-700">
-            Tidak ada barang inventaris yang tersedia atau
-            tercatat rusak untuk dilaporkan.
+            Tidak ada stok barang yang tersedia atau tercatat rusak
+            untuk dilaporkan pada unit Anda.
           </p>
+        )}
+      </div>
+
+      <div className="space-y-2">
+        <label
+          htmlFor="stockLocationId"
+          className="block text-sm font-medium text-black"
+        >
+          Lokasi Barang <span className="text-red-600">*</span>
+        </label>
+
+        <select
+          id="stockLocationId"
+          name="stockLocationId"
+          required
+          value={selectedLocationId}
+          onChange={(event) =>
+            handleLocationChange(event.target.value)
+          }
+          disabled={!selectedAsset}
+          className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-black outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:cursor-not-allowed disabled:bg-gray-100"
+        >
+          <option value="" disabled>
+            {selectedAsset
+              ? "Pilih lokasi barang"
+              : "Pilih barang inventaris terlebih dahulu"}
+          </option>
+
+          {selectedAsset?.stockLocations.map((location) => (
+            <option key={location.id} value={location.id}>
+              {getLocationLabel(location)} — Tersedia:{" "}
+              {location.availableQuantity}, Rusak:{" "}
+              {location.damagedQuantity}
+            </option>
+          ))}
+        </select>
+
+        {selectedAsset &&
+          selectedAsset.stockLocations.length === 0 && (
+            <p className="text-sm text-amber-700">
+              Tidak ada lokasi stok yang dapat digunakan untuk
+              membuat laporan kerusakan.
+            </p>
+          )}
+
+        {selectedLocation && (
+          <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800">
+            <p className="font-medium">
+              {getLocationLabel(selectedLocation)}
+            </p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <div>
+                <p className="text-xs text-blue-600">
+                  Stok tersedia
+                </p>
+                <p className="font-semibold">
+                  {selectedLocation.availableQuantity} unit
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-blue-600">
+                  Stok tercatat rusak
+                </p>
+                <p className="font-semibold">
+                  {selectedLocation.damagedQuantity} unit
+                </p>
+              </div>
+            </div>
+          </div>
         )}
       </div>
 
@@ -127,8 +220,9 @@ export default function MaintenanceCreateForm({
           onChange={(event) => setQuantity(event.target.value)}
           readOnly={isIndividual}
           required
+          disabled={!selectedLocation}
           aria-invalid={isQuantityInvalid}
-          className={`w-full rounded-lg border px-3 py-2.5 text-sm text-black outline-none focus:ring-2 ${
+          className={`w-full rounded-lg border px-3 py-2.5 text-sm text-black outline-none focus:ring-2 disabled:cursor-not-allowed disabled:bg-gray-100 ${
             isIndividual
               ? "cursor-not-allowed border-gray-300 bg-gray-100 font-semibold"
               : isQuantityInvalid
@@ -137,18 +231,18 @@ export default function MaintenanceCreateForm({
           }`}
         />
 
-        {isIndividual ? (
+        {isIndividual && selectedLocation ? (
           <p className="text-xs text-blue-700">
             Barang bertipe individual hanya memiliki 1 unit.
-            Jumlah otomatis ditetapkan menjadi 1 dan tidak
-            dapat diubah.
+            Jumlah otomatis ditetapkan menjadi 1 dan tidak dapat
+            diubah.
           </p>
-        ) : selectedAsset ? (
+        ) : selectedLocation ? (
           <>
             <p className="text-xs text-gray-500">
               Masukkan jumlah unit yang rusak. Maksimal{" "}
-              {maxQuantity} unit berdasarkan stok tersedia dan
-              stok rusak.
+              <strong>{maxQuantity} unit</strong> berdasarkan stok
+              tersedia dan stok rusak di lokasi yang dipilih.
             </p>
 
             {isExceedingStock && (
@@ -158,8 +252,8 @@ export default function MaintenanceCreateForm({
               >
                 <span className="font-bold">!</span>
                 <span>
-                  Jumlah yang dimasukkan melebihi stok yang
-                  tersedia untuk dilaporkan. Maksimal hanya{" "}
+                  Jumlah yang dimasukkan melebihi stok di lokasi
+                  tersebut. Maksimal hanya{" "}
                   <strong>{maxQuantity} unit</strong>.
                 </span>
               </div>
@@ -181,8 +275,8 @@ export default function MaintenanceCreateForm({
           </>
         ) : (
           <p className="text-xs text-gray-500">
-            Pilih barang inventaris terlebih dahulu untuk
-            mengisi jumlah barang rusak.
+            Pilih barang dan lokasi terlebih dahulu untuk mengisi
+            jumlah barang rusak.
           </p>
         )}
       </div>
@@ -247,6 +341,7 @@ export default function MaintenanceCreateForm({
           disabled={
             assets.length === 0 ||
             !selectedAsset ||
+            !selectedLocation ||
             isQuantityInvalid
           }
           className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"

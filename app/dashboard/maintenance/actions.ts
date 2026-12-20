@@ -11,21 +11,7 @@ import {
   requireAssetUser,
   getAssetScopeWhere,
 } from "@/src/lib/asset-access";
-
-type StockData = {
-  quantity: number;
-  availableQuantity: number;
-  borrowedQuantity: number;
-  damagedQuantity: number;
-  maintenanceQuantity: number;
-  disposedQuantity: number;
-};
-
-type AssetStatus =
-  | "AVAILABLE"
-  | "BORROWED"
-  | "MAINTENANCE"
-  | "DISPOSED";
+import { applyAssetStockChange } from "@/src/lib/asset-stock";
 
 type MaintenanceSeverity =
   | "LOW"
@@ -40,76 +26,9 @@ const VALID_SEVERITIES: MaintenanceSeverity[] = [
   "CRITICAL",
 ];
 
-function validateStockBalance(stock: StockData) {
-  const values = [
-    stock.quantity,
-    stock.availableQuantity,
-    stock.borrowedQuantity,
-    stock.damagedQuantity,
-    stock.maintenanceQuantity,
-    stock.disposedQuantity,
-  ];
-
-  if (
-    values.some(
-      (value) =>
-        !Number.isSafeInteger(value) || value < 0
-    )
-  ) {
-    throw new Error("STOCK_BALANCE_INVALID");
-  }
-
-  const total =
-    stock.availableQuantity +
-    stock.borrowedQuantity +
-    stock.damagedQuantity +
-    stock.maintenanceQuantity +
-    stock.disposedQuantity;
-
-  if (total !== stock.quantity) {
-    throw new Error("STOCK_BALANCE_INVALID");
-  }
-}
-
-function calculateAssetStatus(
-  stock: StockData
-): AssetStatus {
-  if (
-    stock.disposedQuantity >= stock.quantity &&
-    stock.quantity > 0
-  ) {
-    return "DISPOSED";
-  }
-
-  if (stock.availableQuantity > 0) {
-    return "AVAILABLE";
-  }
-
-  if (stock.borrowedQuantity > 0) {
-    return "BORROWED";
-  }
-
-  if (
-    stock.maintenanceQuantity > 0 ||
-    stock.damagedQuantity > 0
-  ) {
-    return "MAINTENANCE";
-  }
-
-  return "AVAILABLE";
-}
-
-function getConditionFromSeverity(
-  severity: MaintenanceSeverity
-) {
-  if (
-    severity === "HIGH" ||
-    severity === "CRITICAL"
-  ) {
-    return "MAJOR_DAMAGE" as const;
-  }
-
-  return "MINOR_DAMAGE" as const;
+function getString(formData: FormData, key: string) {
+  const value = formData.get(key);
+  return typeof value === "string" ? value.trim() : "";
 }
 
 function generateReportCode() {
@@ -126,41 +45,84 @@ function generateReportCode() {
     .toUpperCase()}`;
 }
 
+function getConditionFromSeverity(
+  severity: MaintenanceSeverity
+) {
+  if (
+    severity === "HIGH" ||
+    severity === "CRITICAL"
+  ) {
+    return "MAJOR_DAMAGE" as const;
+  }
+
+  return "MINOR_DAMAGE" as const;
+}
+
+function canAccessLocation(
+  location: {
+    roomId: string | null;
+    room: {
+      managementUnit: string;
+    } | null;
+  },
+  role: string
+) {
+  if (role === "WAKASEK_SARPRAS") {
+    return true;
+  }
+
+  if (role === "KEPALA_LAB") {
+    return location.room?.managementUnit === "LABORATORIUM";
+  }
+
+  if (role === "KEPALA_TU") {
+    return location.room?.managementUnit === "TU";
+  }
+
+  return false;
+}
+
+function refreshMaintenancePages(reportId?: string) {
+  revalidatePath("/dashboard/maintenance");
+  revalidatePath("/dashboard/reports/maintenance");
+  revalidatePath("/dashboard/assets");
+  revalidatePath("/dashboard");
+
+  if (reportId) {
+    revalidatePath(`/dashboard/maintenance/${reportId}`);
+  }
+}
+
 /**
  * MEMBUAT LAPORAN KERUSAKAN BARANG
  *
- * Aturan:
- * 1. Barang INDIVIDUAL hanya boleh dilaporkan sebanyak 1 unit.
- * 2. Jika barang sudah tercatat rusak, gunakan stok rusak tersebut.
- * 3. Jika stok rusak belum mencukupi, ambil kekurangannya
- *    dari stok tersedia.
- * 4. Jangan mengurangi stok rusak yang sudah tercatat.
- * 5. Cegah laporan aktif ganda pada aset yang sama.
+ * Satu laporan hanya untuk satu lokasi stok.
+ * Jika stok berada di beberapa ruangan, buat laporan
+ * terpisah untuk masing-masing lokasi.
  */
 export async function createMaintenanceReport(
   formData: FormData
 ) {
   const user = await requireAssetUser();
 
-  const assetId = String(
-    formData.get("assetId") ?? ""
-  ).trim();
-
-  const description = String(
-    formData.get("description") ?? ""
-  ).trim();
-
-  const severityValue = String(
-    formData.get("severity") ?? ""
-  ).trim();
-
-  const quantityValue = String(
-    formData.get("quantity") ?? "1"
-  ).trim();
+  const assetId = getString(formData, "assetId");
+  const stockLocationId = getString(
+    formData,
+    "stockLocationId"
+  );
+  const description = getString(formData, "description");
+  const severityValue = getString(formData, "severity");
+  const quantityValue = getString(formData, "quantity");
 
   if (!assetId) {
     redirect(
       "/dashboard/maintenance/create?error=asset_required"
+    );
+  }
+
+  if (!stockLocationId) {
+    redirect(
+      "/dashboard/maintenance/create?error=location_required"
     );
   }
 
@@ -186,9 +148,7 @@ export async function createMaintenanceReport(
     );
   }
 
-  const severity =
-    severityValue as MaintenanceSeverity;
-
+  const severity = severityValue as MaintenanceSeverity;
   const requestedQuantity = Number(quantityValue);
 
   if (
@@ -216,14 +176,9 @@ export async function createMaintenanceReport(
             assetCode: true,
             name: true,
             trackingType: true,
-            quantity: true,
-            availableQuantity: true,
-            borrowedQuantity: true,
-            damagedQuantity: true,
-            maintenanceQuantity: true,
-            disposedQuantity: true,
             condition: true,
             status: true,
+            quantity: true,
           },
         });
 
@@ -231,8 +186,29 @@ export async function createMaintenanceReport(
           throw new Error("ASSET_NOT_FOUND");
         }
 
-        // Validasi khusus barang individual.
-        // Barang individual hanya memiliki satu unit.
+        const location =
+          await tx.assetStockLocation.findFirst({
+            where: {
+              id: stockLocationId,
+              assetId: asset.id,
+            },
+            include: {
+              room: {
+                select: {
+                  id: true,
+                  managementUnit: true,
+                },
+              },
+            },
+          });
+
+        if (
+          !location ||
+          !canAccessLocation(location, user.role)
+        ) {
+          throw new Error("STOCK_LOCATION_NOT_FOUND");
+        }
+
         if (
           asset.trackingType === "INDIVIDUAL" &&
           (requestedQuantity !== 1 || asset.quantity !== 1)
@@ -245,22 +221,12 @@ export async function createMaintenanceReport(
             ? 1
             : requestedQuantity;
 
-        const previousStock: StockData = {
-          quantity: asset.quantity,
-          availableQuantity: asset.availableQuantity,
-          borrowedQuantity: asset.borrowedQuantity,
-          damagedQuantity: asset.damagedQuantity,
-          maintenanceQuantity: asset.maintenanceQuantity,
-          disposedQuantity: asset.disposedQuantity,
-        };
-
-        validateStockBalance(previousStock);
-
-        // Cegah laporan aktif ganda pada aset yang sama.
+        // Laporan aktif hanya dicegah pada lokasi yang sama.
         const existingReport =
           await tx.maintenanceReport.findFirst({
             where: {
               assetId: asset.id,
+              stockLocationId: location.id,
               status: {
                 in: ["REPORTED", "IN_PROGRESS"],
               },
@@ -275,39 +241,43 @@ export async function createMaintenanceReport(
           throw new Error("ACTIVE_REPORT_EXISTS");
         }
 
-        // Jumlah barang yang bisa dilaporkan adalah
-        // stok tersedia + stok rusak.
         const reportableQuantity =
-          asset.availableQuantity +
-          asset.damagedQuantity;
+          location.availableQuantity +
+          location.damagedQuantity;
 
         if (reportQuantity > reportableQuantity) {
           throw new Error("INSUFFICIENT_AVAILABLE_STOCK");
         }
 
-        // Gunakan stok rusak yang sudah ada terlebih dahulu.
+        // Gunakan stok rusak terlebih dahulu.
+        // Hanya kekurangannya yang dipindahkan
+        // dari tersedia menjadi rusak.
         const existingDamagedUsed = Math.min(
           reportQuantity,
-          asset.damagedQuantity
+          location.damagedQuantity
         );
 
-        // Hanya kekurangannya yang dipindahkan
-        // dari stok tersedia menjadi stok rusak.
         const availableToDamage =
           reportQuantity - existingDamagedUsed;
 
-        const nextStock: StockData = {
-          quantity: asset.quantity,
-          availableQuantity:
-            asset.availableQuantity - availableToDamage,
-          borrowedQuantity: asset.borrowedQuantity,
-          damagedQuantity:
-            asset.damagedQuantity + availableToDamage,
-          maintenanceQuantity: asset.maintenanceQuantity,
-          disposedQuantity: asset.disposedQuantity,
-        };
+        const previousAsset =
+          await tx.asset.findUnique({
+            where: {
+              id: asset.id,
+            },
+            select: {
+              quantity: true,
+              availableQuantity: true,
+              borrowedQuantity: true,
+              damagedQuantity: true,
+              maintenanceQuantity: true,
+              disposedQuantity: true,
+            },
+          });
 
-        validateStockBalance(nextStock);
+        if (!previousAsset) {
+          throw new Error("ASSET_NOT_FOUND");
+        }
 
         const nextCondition =
           getConditionFromSeverity(severity);
@@ -318,42 +288,69 @@ export async function createMaintenanceReport(
             ? "MAJOR_DAMAGE"
             : "MINOR_DAMAGE";
 
-        const nextStatus =
-          calculateAssetStatus(nextStock);
+        const result =
+          availableToDamage > 0
+            ? await applyAssetStockChange(tx, {
+                assetId: asset.id,
+                roomId: location.roomId,
+                changes: {
+                  availableQuantity: -availableToDamage,
+                  damagedQuantity: availableToDamage,
+                },
+              })
+            : null;
 
-        const updated = await tx.asset.updateMany({
+        if (!result) {
+          // Tidak ada perpindahan stok jika unit yang dilaporkan
+          // memang sudah tercatat sebagai stok rusak.
+          // Namun helper tetap perlu dipanggil agar saldo lokasi
+          // dan agregat diverifikasi sebelum laporan dibuat.
+          const aggregate =
+            await tx.assetStockLocation.aggregate({
+              where: {
+                assetId: asset.id,
+              },
+              _sum: {
+                availableQuantity: true,
+                borrowedQuantity: true,
+                damagedQuantity: true,
+                maintenanceQuantity: true,
+                disposedQuantity: true,
+              },
+            });
+
+          const totals = aggregate._sum;
+
+          if (
+            (totals.availableQuantity ?? 0) !==
+              previousAsset.availableQuantity ||
+            (totals.borrowedQuantity ?? 0) !==
+              previousAsset.borrowedQuantity ||
+            (totals.damagedQuantity ?? 0) !==
+              previousAsset.damagedQuantity ||
+            (totals.maintenanceQuantity ?? 0) !==
+              previousAsset.maintenanceQuantity ||
+            (totals.disposedQuantity ?? 0) !==
+              previousAsset.disposedQuantity
+          ) {
+            throw new Error("STOCK_LOCATION_BALANCE_INVALID");
+          }
+        }
+
+        await tx.asset.update({
           where: {
             id: asset.id,
-            availableQuantity: {
-              gte: availableToDamage,
-            },
-            damagedQuantity: {
-              gte: existingDamagedUsed,
-            },
-            ...getAssetScopeWhere(user.role),
           },
           data: {
-            availableQuantity: {
-              decrement: availableToDamage,
-            },
-            damagedQuantity: {
-              increment: availableToDamage,
-            },
             condition: finalCondition,
-            status: nextStatus,
           },
         });
-
-        if (updated.count !== 1) {
-          throw new Error(
-            "INSUFFICIENT_AVAILABLE_STOCK"
-          );
-        }
 
         const report =
           await tx.maintenanceReport.create({
             data: {
               assetId: asset.id,
+              stockLocationId: location.id,
               reporterId: user.id,
               reportCode,
               description,
@@ -374,6 +371,8 @@ export async function createMaintenanceReport(
             newValues: {
               reportCode: report.reportCode,
               assetId: asset.id,
+              stockLocationId: location.id,
+              roomId: location.roomId,
               assetCode: asset.assetCode,
               assetName: asset.name,
               trackingType: asset.trackingType,
@@ -394,14 +393,14 @@ export async function createMaintenanceReport(
             entityType: "ASSET",
             entityId: asset.id,
             oldValues: {
-              ...previousStock,
+              ...previousAsset,
               condition: asset.condition,
               status: asset.status,
             },
             newValues: {
-              ...nextStock,
+              ...(result?.nextAsset ?? previousAsset),
               condition: finalCondition,
-              status: nextStatus,
+              status: result?.status ?? asset.status,
             },
           },
           tx
@@ -422,6 +421,15 @@ export async function createMaintenanceReport(
       error.message === "ASSET_NOT_FOUND"
     ) {
       notFound();
+    }
+
+    if (
+      error instanceof Error &&
+      error.message === "STOCK_LOCATION_NOT_FOUND"
+    ) {
+      redirect(
+        "/dashboard/maintenance/create?error=location_invalid"
+      );
     }
 
     if (
@@ -453,7 +461,10 @@ export async function createMaintenanceReport(
 
     if (
       error instanceof Error &&
-      error.message === "STOCK_BALANCE_INVALID"
+      (
+        error.message === "STOCK_BALANCE_INVALID" ||
+        error.message === "STOCK_LOCATION_BALANCE_INVALID"
+      )
     ) {
       redirect(
         "/dashboard/maintenance/create?error=stock_invalid"
@@ -465,21 +476,17 @@ export async function createMaintenanceReport(
     );
   }
 
-  revalidatePath("/dashboard/maintenance");
-  revalidatePath("/dashboard/reports/maintenance");
-  revalidatePath("/dashboard/assets");
-  revalidatePath("/dashboard");
+  refreshMaintenancePages();
 
-  redirect(
-    "/dashboard/maintenance?success=created"
-  );
+  redirect("/dashboard/maintenance?success=created");
 }
 
 /**
  * MEMULAI PROSES PERBAIKAN
  *
- * Hanya sisa unit yang belum dipulihkan yang dipindahkan:
- * damagedQuantity -> maintenanceQuantity.
+ * damagedQuantity -> maintenanceQuantity
+ *
+ * Perubahan dilakukan pada lokasi laporan.
  */
 export async function startMaintenance(reportId: string) {
   const user = await requireAssetUser();
@@ -487,39 +494,48 @@ export async function startMaintenance(reportId: string) {
   try {
     await prisma.$transaction(
       async (tx) => {
-        const report = await tx.maintenanceReport.findFirst({
-          where: {
-            id: reportId,
-            asset: getAssetScopeWhere(user.role),
-          },
-          include: {
-            asset: {
-              select: {
-                id: true,
-                assetCode: true,
-                name: true,
-                quantity: true,
-                availableQuantity: true,
-                borrowedQuantity: true,
-                damagedQuantity: true,
-                maintenanceQuantity: true,
-                disposedQuantity: true,
-                status: true,
-                condition: true,
+        const report =
+          await tx.maintenanceReport.findFirst({
+            where: {
+              id: reportId,
+              asset: getAssetScopeWhere(user.role),
+            },
+            include: {
+              asset: {
+                select: {
+                  id: true,
+                  assetCode: true,
+                  name: true,
+                  condition: true,
+                  status: true,
+                },
+              },
+              stockLocation: {
+                include: {
+                  room: {
+                    select: {
+                      id: true,
+                      managementUnit: true,
+                    },
+                  },
+                },
               },
             },
-          },
-        });
+          });
 
         if (!report) {
+          throw new Error("REPORT_NOT_FOUND");
+        }
+
+        if (
+          !canAccessLocation(report.stockLocation, user.role)
+        ) {
           throw new Error("REPORT_NOT_FOUND");
         }
 
         if (report.status !== "REPORTED") {
           throw new Error("INVALID_REPORT_STATUS");
         }
-
-        const asset = report.asset;
 
         const remainingQuantity =
           report.quantity - report.restoredQuantity;
@@ -531,58 +547,20 @@ export async function startMaintenance(reportId: string) {
           throw new Error("NO_REMAINING_QUANTITY");
         }
 
-        const previousStock: StockData = {
-          quantity: asset.quantity,
-          availableQuantity: asset.availableQuantity,
-          borrowedQuantity: asset.borrowedQuantity,
-          damagedQuantity: asset.damagedQuantity,
-          maintenanceQuantity: asset.maintenanceQuantity,
-          disposedQuantity: asset.disposedQuantity,
-        };
+        const location = report.stockLocation;
 
-        validateStockBalance(previousStock);
-
-        if (
-          remainingQuantity > asset.damagedQuantity
-        ) {
+        if (location.damagedQuantity < remainingQuantity) {
           throw new Error("DAMAGED_STOCK_INVALID");
         }
 
-        const nextStock: StockData = {
-          ...previousStock,
-          damagedQuantity:
-            asset.damagedQuantity - remainingQuantity,
-          maintenanceQuantity:
-            asset.maintenanceQuantity + remainingQuantity,
-        };
-
-        validateStockBalance(nextStock);
-
-        const nextStatus =
-          calculateAssetStatus(nextStock);
-
-        const updatedAsset = await tx.asset.updateMany({
-          where: {
-            id: asset.id,
-            damagedQuantity: {
-              gte: remainingQuantity,
-            },
-            ...getAssetScopeWhere(user.role),
-          },
-          data: {
-            damagedQuantity: {
-              decrement: remainingQuantity,
-            },
-            maintenanceQuantity: {
-              increment: remainingQuantity,
-            },
-            status: nextStatus,
+        const result = await applyAssetStockChange(tx, {
+          assetId: report.assetId,
+          roomId: location.roomId,
+          changes: {
+            damagedQuantity: -remainingQuantity,
+            maintenanceQuantity: remainingQuantity,
           },
         });
-
-        if (updatedAsset.count !== 1) {
-          throw new Error("DAMAGED_STOCK_INVALID");
-        }
 
         const updatedReport =
           await tx.maintenanceReport.updateMany({
@@ -604,7 +582,8 @@ export async function startMaintenance(reportId: string) {
           data: {
             maintenanceReportId: report.id,
             performedBy: user.id,
-            action: `Memulai proses perbaikan untuk ${remainingQuantity} unit barang`,
+            action:
+              `Memulai proses perbaikan untuk ${remainingQuantity} unit barang`,
             performedAt: new Date(),
             notes:
               `${remainingQuantity} unit mulai masuk proses pemeliharaan. ` +
@@ -622,12 +601,14 @@ export async function startMaintenance(reportId: string) {
               status: "REPORTED",
               quantity: report.quantity,
               restoredQuantity: report.restoredQuantity,
+              stockLocationId: location.id,
             },
             newValues: {
               status: "IN_PROGRESS",
               quantity: report.quantity,
               restoredQuantity: report.restoredQuantity,
               maintenanceQuantity: remainingQuantity,
+              stockLocationId: location.id,
             },
           },
           tx
@@ -638,12 +619,9 @@ export async function startMaintenance(reportId: string) {
             userId: user.id,
             action: "UPDATE",
             entityType: "ASSET",
-            entityId: asset.id,
-            oldValues: previousStock,
-            newValues: {
-              ...nextStock,
-              status: nextStatus,
-            },
+            entityId: report.assetId,
+            oldValues: result.previousAsset,
+            newValues: result.nextAsset,
           },
           tx
         );
@@ -682,7 +660,12 @@ export async function startMaintenance(reportId: string) {
 
     if (
       error instanceof Error &&
-      error.message === "DAMAGED_STOCK_INVALID"
+      (
+        error.message === "DAMAGED_STOCK_INVALID" ||
+        error.message === "STOCK_LOCATION_BALANCE_INVALID" ||
+        error.message === "STOCK_LOCATION_UPDATE_FAILED" ||
+        error.message === "ASSET_STOCK_UPDATE_FAILED"
+      )
     ) {
       redirect(
         `/dashboard/maintenance/${reportId}?error=stock_invalid`
@@ -694,11 +677,7 @@ export async function startMaintenance(reportId: string) {
     );
   }
 
-  revalidatePath("/dashboard/maintenance");
-  revalidatePath(`/dashboard/maintenance/${reportId}`);
-  revalidatePath("/dashboard/reports/maintenance");
-  revalidatePath("/dashboard/assets");
-  revalidatePath("/dashboard");
+  refreshMaintenancePages(reportId);
 
   redirect(
     `/dashboard/maintenance/${reportId}?success=started`
@@ -714,25 +693,11 @@ export async function addMaintenanceHistory(
 ) {
   const user = await requireAssetUser();
 
-  const action = String(
-    formData.get("action") ?? ""
-  ).trim();
-
-  const notes = String(
-    formData.get("notes") ?? ""
-  ).trim();
-
-  const vendorId = String(
-    formData.get("vendorId") ?? ""
-  ).trim();
-
-  const costValue = String(
-    formData.get("cost") ?? ""
-  ).trim();
-
-  const performedAtValue = String(
-    formData.get("performedAt") ?? ""
-  ).trim();
+  const action = getString(formData, "action");
+  const notes = getString(formData, "notes");
+  const vendorId = getString(formData, "vendorId");
+  const costValue = getString(formData, "cost");
+  const performedAtValue = getString(formData, "performedAt");
 
   if (action.length < 3 || action.length > 2000) {
     redirect(
@@ -771,19 +736,33 @@ export async function addMaintenanceHistory(
   try {
     await prisma.$transaction(
       async (tx) => {
-        const report = await tx.maintenanceReport.findFirst({
-          where: {
-            id: reportId,
-            asset: getAssetScopeWhere(user.role),
-          },
-          select: {
-            id: true,
-            reportCode: true,
-            status: true,
-          },
-        });
+        const report =
+          await tx.maintenanceReport.findFirst({
+            where: {
+              id: reportId,
+              asset: getAssetScopeWhere(user.role),
+            },
+            select: {
+              id: true,
+              reportCode: true,
+              status: true,
+              stockLocation: {
+                select: {
+                  roomId: true,
+                  room: {
+                    select: {
+                      managementUnit: true,
+                    },
+                  },
+                },
+              },
+            },
+          });
 
-        if (!report) {
+        if (
+          !report ||
+          !canAccessLocation(report.stockLocation, user.role)
+        ) {
           throw new Error("REPORT_NOT_FOUND");
         }
 
@@ -885,51 +864,58 @@ export async function addMaintenanceHistory(
 /**
  * MENYELESAIKAN PERBAIKAN
  *
- * Hanya unit yang masuk proses pemeliharaan yang dikembalikan:
- * maintenanceQuantity -> availableQuantity.
+ * maintenanceQuantity -> availableQuantity
  *
- * Setelah selesai, seluruh quantity laporan dianggap pulih.
+ * Perubahan dilakukan pada lokasi asal laporan.
  */
-
 export async function completeMaintenance(reportId: string) {
   const user = await requireAssetUser();
 
   try {
     await prisma.$transaction(
       async (tx) => {
-        const report = await tx.maintenanceReport.findFirst({
-          where: {
-            id: reportId,
-            asset: getAssetScopeWhere(user.role),
-          },
-          include: {
-            asset: {
-              select: {
-                id: true,
-                assetCode: true,
-                name: true,
-                quantity: true,
-                availableQuantity: true,
-                borrowedQuantity: true,
-                damagedQuantity: true,
-                maintenanceQuantity: true,
-                disposedQuantity: true,
-                status: true,
-                condition: true,
+        const report =
+          await tx.maintenanceReport.findFirst({
+            where: {
+              id: reportId,
+              asset: getAssetScopeWhere(user.role),
+            },
+            include: {
+              asset: {
+                select: {
+                  id: true,
+                  assetCode: true,
+                  name: true,
+                  condition: true,
+                  status: true,
+                },
+              },
+              stockLocation: {
+                include: {
+                  room: {
+                    select: {
+                      id: true,
+                      managementUnit: true,
+                    },
+                  },
+                },
               },
             },
-          },
-        });
+          });
 
         if (!report) {
+          throw new Error("REPORT_NOT_FOUND");
+        }
+
+        if (
+          !canAccessLocation(report.stockLocation, user.role)
+        ) {
           throw new Error("REPORT_NOT_FOUND");
         }
 
         if (report.status !== "IN_PROGRESS") {
           throw new Error("INVALID_REPORT_STATUS");
         }
-
-        const asset = report.asset;
 
         const remainingQuantity =
           report.quantity - report.restoredQuantity;
@@ -941,97 +927,31 @@ export async function completeMaintenance(reportId: string) {
           throw new Error("NO_REMAINING_QUANTITY");
         }
 
-        const previousStock: StockData = {
-          quantity: asset.quantity,
-          availableQuantity: asset.availableQuantity,
-          borrowedQuantity: asset.borrowedQuantity,
-          damagedQuantity: asset.damagedQuantity,
-          maintenanceQuantity: asset.maintenanceQuantity,
-          disposedQuantity: asset.disposedQuantity,
-        };
-
-        validateStockBalance(previousStock);
+        const location = report.stockLocation;
 
         if (
-          remainingQuantity > asset.maintenanceQuantity
+          location.maintenanceQuantity < remainingQuantity
         ) {
           throw new Error("MAINTENANCE_STOCK_INVALID");
         }
 
-        const nextStock: StockData = {
-          ...previousStock,
-          availableQuantity:
-            asset.availableQuantity + remainingQuantity,
-          maintenanceQuantity:
-            asset.maintenanceQuantity - remainingQuantity,
-        };
-
-        validateStockBalance(nextStock);
-
-        const nextStatus =
-          calculateAssetStatus(nextStock);
-
         const completedAt = new Date();
 
-        // 1. Kunci penyelesaian laporan secara kondisional.
-        // Jika sudah diproses transaksi lain, count akan 0.
-        const updatedReport =
-          await tx.maintenanceReport.updateMany({
-            where: {
-              id: report.id,
-              assetId: asset.id,
-              status: "IN_PROGRESS",
-              quantity: report.quantity,
-              restoredQuantity: report.restoredQuantity,
-            },
-            data: {
-              status: "COMPLETED",
-              restoredQuantity: report.quantity,
-              completedAt,
-            },
-          });
-
-        if (updatedReport.count !== 1) {
-          throw new Error("INVALID_REPORT_STATUS");
-        }
-
-        // 2. Update stok menggunakan optimistic condition.
-        // Semua nilai stok harus masih sama dengan data
-        // yang dibaca sebelumnya.
-        const updatedAsset = await tx.asset.updateMany({
-          where: {
-            id: asset.id,
-            quantity: asset.quantity,
-            availableQuantity: asset.availableQuantity,
-            borrowedQuantity: asset.borrowedQuantity,
-            damagedQuantity: asset.damagedQuantity,
-            maintenanceQuantity: {
-              equals: asset.maintenanceQuantity,
-              gte: remainingQuantity,
-            },
-            disposedQuantity: asset.disposedQuantity,
-            ...getAssetScopeWhere(user.role),
-          },
-          data: {
-            availableQuantity: {
-              increment: remainingQuantity,
-            },
-            maintenanceQuantity: {
-              decrement: remainingQuantity,
-            },
-            status: nextStatus,
+        // Ubah stok pada lokasi yang sama dengan laporan.
+        const result = await applyAssetStockChange(tx, {
+          assetId: report.assetId,
+          roomId: location.roomId,
+          changes: {
+            maintenanceQuantity: -remainingQuantity,
+            availableQuantity: remainingQuantity,
           },
         });
 
-        if (updatedAsset.count !== 1) {
-          throw new Error("MAINTENANCE_STOCK_INVALID");
-        }
-
-        // 3. Hitung kondisi berdasarkan laporan lain yang aktif.
+        // Periksa laporan lain yang masih aktif.
         const remainingReports =
           await tx.maintenanceReport.findMany({
             where: {
-              assetId: asset.id,
+              assetId: report.assetId,
               id: {
                 not: report.id,
               },
@@ -1055,22 +975,11 @@ export async function completeMaintenance(reportId: string) {
             ? hasMajorDamage
               ? "MAJOR_DAMAGE"
               : "MINOR_DAMAGE"
-            : asset.damagedQuantity > 0
-              ? asset.condition
-              : "GOOD";
+            : "GOOD";
 
-        // 4. Update kondisi aset setelah stok berhasil diubah.
         const updatedCondition = await tx.asset.updateMany({
           where: {
-            id: asset.id,
-            quantity: nextStock.quantity,
-            availableQuantity: nextStock.availableQuantity,
-            borrowedQuantity: nextStock.borrowedQuantity,
-            damagedQuantity: nextStock.damagedQuantity,
-            maintenanceQuantity:
-              nextStock.maintenanceQuantity,
-            disposedQuantity: nextStock.disposedQuantity,
-            ...getAssetScopeWhere(user.role),
+            id: report.assetId,
           },
           data: {
             condition: nextCondition,
@@ -1081,7 +990,26 @@ export async function completeMaintenance(reportId: string) {
           throw new Error("ASSET_UPDATE_FAILED");
         }
 
-        // 5. Catat riwayat penyelesaian.
+        // Selesaikan laporan.
+        const updatedReport =
+          await tx.maintenanceReport.updateMany({
+            where: {
+              id: report.id,
+              status: "IN_PROGRESS",
+              quantity: report.quantity,
+              restoredQuantity: report.restoredQuantity,
+            },
+            data: {
+              status: "COMPLETED",
+              restoredQuantity: report.quantity,
+              completedAt,
+            },
+          });
+
+        if (updatedReport.count !== 1) {
+          throw new Error("INVALID_REPORT_STATUS");
+        }
+
         await tx.maintenanceHistory.create({
           data: {
             maintenanceReportId: report.id,
@@ -1096,7 +1024,6 @@ export async function completeMaintenance(reportId: string) {
           },
         });
 
-        // 6. Audit perubahan laporan.
         await createAuditLog(
           {
             userId: user.id,
@@ -1107,6 +1034,7 @@ export async function completeMaintenance(reportId: string) {
               status: "IN_PROGRESS",
               quantity: report.quantity,
               restoredQuantity: report.restoredQuantity,
+              stockLocationId: location.id,
             },
             newValues: {
               status: "COMPLETED",
@@ -1114,27 +1042,25 @@ export async function completeMaintenance(reportId: string) {
               restoredQuantity: report.quantity,
               completedQuantity: remainingQuantity,
               completedAt,
+              stockLocationId: location.id,
             },
           },
           tx
         );
 
-        // 7. Audit perubahan aset.
         await createAuditLog(
           {
             userId: user.id,
             action: "UPDATE",
             entityType: "ASSET",
-            entityId: asset.id,
+            entityId: report.assetId,
             oldValues: {
-              ...previousStock,
-              condition: asset.condition,
-              status: asset.status,
+              ...result.previousAsset,
+              condition: report.asset.condition,
             },
             newValues: {
-              ...nextStock,
+              ...result.nextAsset,
               condition: nextCondition,
-              status: nextStatus,
             },
           },
           tx
@@ -1174,7 +1100,12 @@ export async function completeMaintenance(reportId: string) {
 
     if (
       error instanceof Error &&
-      error.message === "MAINTENANCE_STOCK_INVALID"
+      (
+        error.message === "MAINTENANCE_STOCK_INVALID" ||
+        error.message === "STOCK_LOCATION_BALANCE_INVALID" ||
+        error.message === "STOCK_LOCATION_UPDATE_FAILED" ||
+        error.message === "ASSET_STOCK_UPDATE_FAILED"
+      )
     ) {
       redirect(
         `/dashboard/maintenance/${reportId}?error=stock_invalid`
@@ -1190,7 +1121,6 @@ export async function completeMaintenance(reportId: string) {
       );
     }
 
-    // Prisma P2034: konflik transaksi / write conflict.
     if (
       typeof error === "object" &&
       error !== null &&
@@ -1207,14 +1137,9 @@ export async function completeMaintenance(reportId: string) {
     );
   }
 
-  revalidatePath("/dashboard/maintenance");
-  revalidatePath(`/dashboard/maintenance/${reportId}`);
-  revalidatePath("/dashboard/reports/maintenance");
-  revalidatePath("/dashboard/assets");
-  revalidatePath("/dashboard");
+  refreshMaintenancePages(reportId);
 
   redirect(
     `/dashboard/maintenance/${reportId}?success=completed`
   );
 }
-

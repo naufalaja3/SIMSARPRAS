@@ -22,6 +22,7 @@ import {
   History,
   DoorOpen,
   Wrench,
+  ArrowLeftRight,
   LucideIcon,
 } from "lucide-react";
 
@@ -96,6 +97,11 @@ const navigation: Record<UserRole, MenuGroup[]> = {
           icon: ClipboardList,
         },
         {
+        label: "Mutasi Aset",
+        href: "/dashboard/mutations",
+        icon: ArrowLeftRight,
+        },
+        {
           label: "Pemeliharaan",
           href: "/dashboard/maintenance",
           icon: Wrench,
@@ -132,6 +138,8 @@ const navigation: Record<UserRole, MenuGroup[]> = {
         },
       ],
     },
+
+    
   ],
 
   KEPALA_LAB: [

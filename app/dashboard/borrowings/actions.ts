@@ -12,22 +12,16 @@ import {
 
 import { prisma } from "@/src/lib/prisma";
 import { createAuditLog } from "@/src/lib/audit-log";
-
 import {
   requireAssetUser,
   getAssetScopeWhere,
 } from "@/src/lib/asset-access";
+import { applyAssetStockChange } from "@/src/lib/asset-stock";
 
 type BorrowingCondition =
   | "GOOD"
   | "MINOR_DAMAGE"
   | "MAJOR_DAMAGE";
-
-type AssetStatus =
-  | "AVAILABLE"
-  | "BORROWED"
-  | "MAINTENANCE"
-  | "DISPOSED";
 
 type StockData = {
   quantity: number;
@@ -52,12 +46,10 @@ function isCondition(value: string): value is BorrowingCondition {
 }
 
 function generateBorrowingCode() {
-  const suffix = randomUUID()
+  return `PJM-${Date.now()}-${randomUUID()
     .replace(/-/g, "")
     .slice(0, 8)
-    .toUpperCase();
-
-  return `PJM-${Date.now()}-${suffix}`;
+    .toUpperCase()}`;
 }
 
 function generateMaintenanceReportCode() {
@@ -104,36 +96,52 @@ function validateStockBalance(stock: StockData) {
   }
 }
 
-function calculateAssetStatus(stock: StockData): AssetStatus {
-  if (
-    stock.quantity > 0 &&
-    stock.disposedQuantity >= stock.quantity
-  ) {
-    return "DISPOSED";
-  }
-
-  if (stock.availableQuantity > 0) {
-    return "AVAILABLE";
-  }
-
-  if (stock.borrowedQuantity > 0) {
-    return "BORROWED";
-  }
-
-  if (
-    stock.maintenanceQuantity > 0 ||
-    stock.damagedQuantity > 0
-  ) {
-    return "MAINTENANCE";
-  }
-
-  return "AVAILABLE";
+function getStockData(stock: {
+  quantity: number;
+  availableQuantity: number;
+  borrowedQuantity: number;
+  damagedQuantity: number;
+  maintenanceQuantity: number;
+  disposedQuantity: number;
+}): StockData {
+  return {
+    quantity: stock.quantity,
+    availableQuantity: stock.availableQuantity,
+    borrowedQuantity: stock.borrowedQuantity,
+    damagedQuantity: stock.damagedQuantity,
+    maintenanceQuantity: stock.maintenanceQuantity,
+    disposedQuantity: stock.disposedQuantity,
+  };
 }
 
 function getBorrowingAssetScope(role: string) {
   return getAssetScopeWhere(
     role as "WAKASEK_SARPRAS" | "KEPALA_LAB" | "KEPALA_TU"
   );
+}
+
+function canAccessLocation(
+  location: {
+    roomId: string | null;
+    room: {
+      managementUnit: string;
+    } | null;
+  },
+  role: string
+) {
+  if (role === "WAKASEK_SARPRAS") {
+    return true;
+  }
+
+  if (role === "KEPALA_LAB") {
+    return location.room?.managementUnit === "LABORATORIUM";
+  }
+
+  if (role === "KEPALA_TU") {
+    return location.room?.managementUnit === "TU";
+  }
+
+  return false;
 }
 
 function refreshBorrowingPages() {
@@ -145,6 +153,11 @@ function refreshBorrowingPages() {
 
 /**
  * MEMBUAT PEMINJAMAN BARU
+ *
+ * Stok otomatis dialokasikan dari beberapa ruangan
+ * jika stok satu aset tersebar di beberapa lokasi.
+ *
+ * Setiap lokasi menghasilkan satu BorrowingItem.
  */
 export async function createBorrowing(formData: FormData) {
   const user = await requireAssetUser();
@@ -182,17 +195,13 @@ export async function createBorrowing(formData: FormData) {
     redirect("/dashboard/borrowings/create?error=invalid");
   }
 
-  const today = getJakartaTodayString();
-
-  if (borrowDateValue < today) {
+  if (borrowDateValue < getJakartaTodayString()) {
     redirect(
       "/dashboard/borrowings/create?error=past_borrow_date"
     );
   }
 
-  if (
-    expectedReturnDate.getTime() < borrowDate.getTime()
-  ) {
+  if (expectedReturnDate.getTime() < borrowDate.getTime()) {
     redirect("/dashboard/borrowings/create?error=invalid_date");
   }
 
@@ -210,8 +219,7 @@ export async function createBorrowing(formData: FormData) {
         .getAll("assetIds")
         .filter(
           (value): value is string =>
-            typeof value === "string" &&
-            value.trim().length > 0
+            typeof value === "string" && value.trim().length > 0
         )
         .map((value) => value.trim())
     ),
@@ -224,19 +232,7 @@ export async function createBorrowing(formData: FormData) {
   const assetScope = getBorrowingAssetScope(user.role);
 
   const requestedAssets: Array<{
-    asset: {
-      id: string;
-      assetCode: string;
-      name: string;
-      trackingType: "INDIVIDUAL" | "QUANTITY";
-      condition: BorrowingCondition;
-      quantity: number;
-      availableQuantity: number;
-      borrowedQuantity: number;
-      damagedQuantity: number;
-      maintenanceQuantity: number;
-      disposedQuantity: number;
-    };
+    assetId: string;
     quantity: number;
   }> = [];
 
@@ -248,8 +244,6 @@ export async function createBorrowing(formData: FormData) {
       },
       select: {
         id: true,
-        assetCode: true,
-        name: true,
         trackingType: true,
         condition: true,
         quantity: true,
@@ -267,20 +261,10 @@ export async function createBorrowing(formData: FormData) {
       );
     }
 
-    try {
-      validateStockBalance(asset);
-    } catch {
-      redirect(
-        "/dashboard/borrowings/create?error=stock_invalid"
-      );
-    }
-
     const requestedQuantity =
       asset.trackingType === "INDIVIDUAL"
         ? 1
-        : Number(
-            getString(formData, `quantity_${asset.id}`)
-          );
+        : Number(getString(formData, `quantity_${asset.id}`));
 
     if (
       !Number.isSafeInteger(requestedQuantity) ||
@@ -294,16 +278,7 @@ export async function createBorrowing(formData: FormData) {
 
     if (
       asset.trackingType === "INDIVIDUAL" &&
-      asset.quantity !== 1
-    ) {
-      redirect(
-        "/dashboard/borrowings/create?error=stock_invalid"
-      );
-    }
-
-    if (
-      asset.trackingType === "INDIVIDUAL" &&
-      asset.condition !== "GOOD"
+      (asset.quantity !== 1 || asset.condition !== "GOOD")
     ) {
       redirect(
         "/dashboard/borrowings/create?error=asset_unavailable"
@@ -311,43 +286,45 @@ export async function createBorrowing(formData: FormData) {
     }
 
     requestedAssets.push({
-      asset,
+      assetId: asset.id,
       quantity: requestedQuantity,
     });
   }
 
   const borrowingCode = generateBorrowingCode();
-
   let borrowingId = "";
 
   try {
-    const result = await prisma.$transaction(
+    const borrowing = await prisma.$transaction(
       async (tx) => {
         const transactionItems: Array<{
           assetId: string;
+          stockLocationId: string;
           quantity: number;
           conditionBefore: BorrowingCondition;
         }> = [];
 
-        const changes: Array<{
+        const auditChanges: Array<{
           assetId: string;
           assetCode: string;
           assetName: string;
-          quantityBorrowed: number;
+          stockLocationId: string;
+          roomId: string | null;
+          quantity: number;
           before: StockData;
           after: StockData;
         }> = [];
 
         for (const requested of requestedAssets) {
-          const { asset, quantity } = requested;
-
-          const currentAsset = await tx.asset.findFirst({
+          const asset = await tx.asset.findFirst({
             where: {
-              id: asset.id,
+              id: requested.assetId,
               ...assetScope,
             },
             select: {
               id: true,
+              assetCode: true,
+              name: true,
               trackingType: true,
               condition: true,
               quantity: true,
@@ -359,115 +336,154 @@ export async function createBorrowing(formData: FormData) {
             },
           });
 
-          if (!currentAsset) {
+          if (!asset) {
             throw new Error("ASSET_UNAVAILABLE");
           }
 
-          validateStockBalance(currentAsset);
+          const assetStock = getStockData(asset);
+          validateStockBalance(assetStock);
 
           if (
-            currentAsset.trackingType !== asset.trackingType ||
-            currentAsset.availableQuantity < quantity
-          ) {
-            throw new Error("STOCK_UNAVAILABLE");
-          }
-
-          if (
-            currentAsset.trackingType === "INDIVIDUAL" &&
+            asset.trackingType === "INDIVIDUAL" &&
             (
-              currentAsset.quantity !== 1 ||
-              quantity !== 1 ||
-              currentAsset.availableQuantity !== 1
+              asset.quantity !== 1 ||
+              requested.quantity !== 1 ||
+              asset.condition !== "GOOD"
             )
           ) {
             throw new Error("STOCK_UNAVAILABLE");
           }
 
-          if (
-            currentAsset.trackingType === "INDIVIDUAL" &&
-            currentAsset.condition !== "GOOD"
-          ) {
-            throw new Error("STOCK_UNAVAILABLE");
-          }
-
-          const before: StockData = {
-            quantity: currentAsset.quantity,
-            availableQuantity: currentAsset.availableQuantity,
-            borrowedQuantity: currentAsset.borrowedQuantity,
-            damagedQuantity: currentAsset.damagedQuantity,
-            maintenanceQuantity: currentAsset.maintenanceQuantity,
-            disposedQuantity: currentAsset.disposedQuantity,
-          };
-
-          const nextStock: StockData = {
-            quantity: currentAsset.quantity,
-            availableQuantity:
-              currentAsset.availableQuantity - quantity,
-            borrowedQuantity:
-              currentAsset.borrowedQuantity + quantity,
-            damagedQuantity: currentAsset.damagedQuantity,
-            maintenanceQuantity:
-              currentAsset.maintenanceQuantity,
-            disposedQuantity: currentAsset.disposedQuantity,
-          };
-
-          validateStockBalance(nextStock);
-
-          const stockUpdate = await tx.asset.updateMany({
+          const locations = await tx.assetStockLocation.findMany({
             where: {
-              id: currentAsset.id,
-              ...assetScope,
+              assetId: asset.id,
               availableQuantity: {
-                gte: quantity,
+                gt: 0,
               },
-              trackingType: currentAsset.trackingType,
-              ...(currentAsset.trackingType === "INDIVIDUAL"
+              ...(user.role === "KEPALA_LAB"
                 ? {
-                    condition: "GOOD",
+                    room: {
+                      managementUnit: "LABORATORIUM",
+                    },
                   }
-                : {}),
+                : user.role === "KEPALA_TU"
+                  ? {
+                      room: {
+                        managementUnit: "TU",
+                      },
+                    }
+                  : {}),
             },
-            data: {
-              availableQuantity: {
-                decrement: quantity,
+            orderBy: [
+              {
+                roomId: "asc",
               },
-              borrowedQuantity: {
-                increment: quantity,
+              {
+                id: "asc",
               },
-              status: calculateAssetStatus(nextStock),
+            ],
+            include: {
+              room: {
+                select: {
+                  id: true,
+                  managementUnit: true,
+                },
+              },
             },
           });
 
-          if (stockUpdate.count !== 1) {
+          const availableInLocations = locations.reduce(
+          (sum, location) =>
+          sum + location.availableQuantity,
+            0
+          );
+
+          if (availableInLocations < requested.quantity) {
             throw new Error("STOCK_UNAVAILABLE");
           }
 
-          transactionItems.push({
-            assetId: currentAsset.id,
-            quantity,
-            conditionBefore:
-              currentAsset.trackingType === "QUANTITY"
-                ? "GOOD"
-                : currentAsset.condition,
-          });
+          let remaining = requested.quantity;
 
-          changes.push({
-            assetId: currentAsset.id,
-            assetCode: asset.assetCode,
-            assetName: asset.name,
-            quantityBorrowed: quantity,
-            before,
-            after: nextStock,
-          });
+          for (const location of locations) {
+            if (remaining <= 0) break;
+
+            const allocated = Math.min(
+              remaining,
+              location.availableQuantity
+            );
+
+            if (allocated <= 0) continue;
+
+            const before = assetStock;
+
+            const result = await applyAssetStockChange(tx, {
+              assetId: asset.id,
+              roomId: location.roomId,
+              changes: {
+                availableQuantity: -allocated,
+                borrowedQuantity: allocated,
+              },
+            });
+
+            transactionItems.push({
+              assetId: asset.id,
+              stockLocationId: location.id,
+              quantity: allocated,
+              conditionBefore:
+                asset.trackingType === "QUANTITY"
+                  ? "GOOD"
+                  : asset.condition,
+            });
+
+            auditChanges.push({
+              assetId: asset.id,
+              assetCode: asset.assetCode,
+              assetName: asset.name,
+              stockLocationId: location.id,
+              roomId: location.roomId,
+              quantity: allocated,
+              before: {
+                quantity: before.quantity,
+                availableQuantity:
+                  result.previousAsset.availableQuantity,
+                borrowedQuantity:
+                  result.previousAsset.borrowedQuantity,
+                damagedQuantity:
+                  result.previousAsset.damagedQuantity,
+                maintenanceQuantity:
+                  result.previousAsset.maintenanceQuantity,
+                disposedQuantity:
+                  result.previousAsset.disposedQuantity,
+              },
+              after: {
+                quantity: before.quantity,
+                availableQuantity:
+                  result.nextAsset.availableQuantity,
+                borrowedQuantity:
+                  result.nextAsset.borrowedQuantity,
+                damagedQuantity:
+                  result.nextAsset.damagedQuantity,
+                maintenanceQuantity:
+                  result.nextAsset.maintenanceQuantity,
+                disposedQuantity:
+                  result.nextAsset.disposedQuantity,
+              },
+            });
+
+            remaining -= allocated;
+          }
+
+          if (remaining !== 0) {
+            throw new Error("STOCK_UNAVAILABLE");
+          }
         }
 
-        const borrowing = await tx.borrowing.create({
+        const created = await tx.borrowing.create({
           data: {
             borrowingCode,
             borrowerId: null,
             borrowerName,
-            borrowerInstitution:
-              borrowerInstitution || null,
+            borrowerInstitution: borrowerInstitution || null,
             borrowerDetails: borrowerDetails || null,
             recordedBy: user.id,
             purpose,
@@ -486,44 +502,48 @@ export async function createBorrowing(formData: FormData) {
             userId: user.id,
             action: "CREATE",
             entityType: "BORROWING",
-            entityId: borrowing.id,
+            entityId: created.id,
             newValues: {
               borrowingCode,
               borrowerName,
-              borrowerInstitution:
-                borrowerInstitution || null,
-              borrowerDetails:
-                borrowerDetails || null,
+              borrowerInstitution: borrowerInstitution || null,
+              borrowerDetails: borrowerDetails || null,
               purpose,
               borrowDate,
               expectedReturnDate,
               status: "BORROWED",
               recordedBy: user.id,
-              items: requestedAssets.map(
-                ({ asset, quantity }) => ({
-                  assetId: asset.id,
-                  assetCode: asset.assetCode,
-                  name: asset.name,
-                  quantity,
-                  trackingType: asset.trackingType,
-                })
-              ),
-              stockChanges: changes,
+              items: transactionItems,
+              stockChanges: auditChanges,
             },
           },
           tx
         );
 
-        return borrowing;
+        return created;
       },
       {
         isolationLevel: "Serializable",
       }
     );
 
-    borrowingId = result.id;
+    borrowingId = borrowing.id;
   } catch (error) {
     console.error("CREATE BORROWING ERROR:", error);
+
+    if (
+      error instanceof Error &&
+      error.message === "STOCK_BALANCE_INVALID"
+    ) {
+      redirect("/dashboard/borrowings/create?error=stock_invalid");
+    }
+
+    if (
+      error instanceof Error &&
+      error.message === "STOCK_LOCATION_BALANCE_INVALID"
+    ) {
+      redirect("/dashboard/borrowings/create?error=stock_invalid");
+    }
 
     if (
       error instanceof Error &&
@@ -534,15 +554,6 @@ export async function createBorrowing(formData: FormData) {
     ) {
       redirect(
         "/dashboard/borrowings/create?error=asset_unavailable"
-      );
-    }
-
-    if (
-      error instanceof Error &&
-      error.message === "STOCK_BALANCE_INVALID"
-    ) {
-      redirect(
-        "/dashboard/borrowings/create?error=stock_invalid"
       );
     }
 
@@ -559,26 +570,15 @@ export async function createBorrowing(formData: FormData) {
 /**
  * MENCATAT PENGEMBALIAN BARANG
  *
- * GOOD:
- * borrowedQuantity -> availableQuantity
- *
- * MINOR_DAMAGE / MAJOR_DAMAGE:
- * borrowedQuantity -> damagedQuantity
- * + otomatis membuat MaintenanceReport.
- *
- * Mendukung pengembalian sebagian.
+ * Barang dikembalikan ke lokasi asal peminjaman.
+ * Pengembalian sebagian tetap didukung.
  */
-export async function returnBorrowingItem(
-  formData: FormData
-) {
+export async function returnBorrowingItem(formData: FormData) {
   const user = await requireAssetUser();
 
   const borrowingId = getString(formData, "borrowingId");
   const itemId = getString(formData, "itemId");
-  const conditionValue = getString(
-    formData,
-    "conditionAfter"
-  );
+  const conditionValue = getString(formData, "conditionAfter");
   const notes = getString(formData, "notes");
   const returnQuantityValue = getString(
     formData,
@@ -601,13 +601,9 @@ export async function returnBorrowingItem(
       id: itemId,
       borrowingId,
       borrowing: {
-        status: {
-          in: ["BORROWED"],
-        },
+        status: "BORROWED",
       },
-      asset: {
-        ...assetScope,
-      },
+      asset: assetScope,
     },
     include: {
       borrowing: {
@@ -634,10 +630,20 @@ export async function returnBorrowingItem(
           status: true,
         },
       },
+      stockLocation: {
+        include: {
+          room: {
+            select: {
+              id: true,
+              managementUnit: true,
+            },
+          },
+        },
+      },
     },
   });
 
-  if (!item) {
+  if (!item || !canAccessLocation(item.stockLocation, user.role)) {
     redirect(
       `/dashboard/borrowings/${borrowingId}?error=item_not_found`
     );
@@ -646,15 +652,10 @@ export async function returnBorrowingItem(
   const outstandingQuantity =
     item.quantity - item.returnedQuantity;
 
-  if (returnQuantityValue.trim() === "") {
-    redirect(
-      `/dashboard/borrowings/${borrowingId}?error=invalid_quantity`
-    );
-  }
-
   const returnQuantity = Number(returnQuantityValue);
 
   if (
+    returnQuantityValue === "" ||
     !Number.isSafeInteger(returnQuantity) ||
     returnQuantity < 1 ||
     returnQuantity > outstandingQuantity
@@ -666,10 +667,7 @@ export async function returnBorrowingItem(
 
   if (
     item.asset.trackingType === "INDIVIDUAL" &&
-    (
-      item.quantity !== 1 ||
-      returnQuantity !== 1
-    )
+    (item.quantity !== 1 || returnQuantity !== 1)
   ) {
     redirect(
       `/dashboard/borrowings/${borrowingId}?error=invalid_quantity`
@@ -678,11 +676,9 @@ export async function returnBorrowingItem(
 
   const conditionAfter = conditionValue;
   const isGood = conditionAfter === "GOOD";
-  const isDamaged = !isGood;
-
-  const maintenanceReportCode = isDamaged
-    ? generateMaintenanceReportCode()
-    : null;
+  const maintenanceReportCode = isGood
+    ? null
+    : generateMaintenanceReportCode();
 
   try {
     await prisma.$transaction(
@@ -692,13 +688,9 @@ export async function returnBorrowingItem(
             id: itemId,
             borrowingId,
             borrowing: {
-              status: {
-                in: ["BORROWED"],
-              },
+              status: "BORROWED",
             },
-            asset: {
-              ...assetScope,
-            },
+            asset: assetScope,
           },
           include: {
             borrowing: {
@@ -722,147 +714,87 @@ export async function returnBorrowingItem(
                 maintenanceQuantity: true,
                 disposedQuantity: true,
                 condition: true,
-                status: true,
+              },
+            },
+            stockLocation: {
+              include: {
+                room: {
+                  select: {
+                    id: true,
+                    managementUnit: true,
+                  },
+                },
               },
             },
           },
         });
 
-        if (!currentItem) {
+        if (
+          !currentItem ||
+          !canAccessLocation(currentItem.stockLocation, user.role)
+        ) {
           throw new Error("ITEM_NOT_FOUND");
         }
 
         const currentOutstanding =
-          currentItem.quantity -
-          currentItem.returnedQuantity;
+          currentItem.quantity - currentItem.returnedQuantity;
 
         if (
-          returnQuantity > currentOutstanding ||
-          currentOutstanding <= 0
+          currentOutstanding <= 0 ||
+          returnQuantity > currentOutstanding
         ) {
           throw new Error("RETURN_ALREADY_PROCESSED");
         }
 
-        if (
-          currentItem.asset.trackingType === "INDIVIDUAL" &&
-          (
-            currentItem.quantity !== 1 ||
-            returnQuantity !== 1
-          )
-        ) {
-          throw new Error("INVALID_RETURN_QUANTITY");
-        }
+        const stockBefore = getStockData(currentItem.asset);
+        validateStockBalance(stockBefore);
 
-        const currentStock = currentItem.asset;
+        const location = currentItem.stockLocation;
 
-        validateStockBalance(currentStock);
+        const locationBucket =
+          isGood ? "availableQuantity" : "damagedQuantity";
 
-        if (
-          currentStock.borrowedQuantity < returnQuantity
-        ) {
-          throw new Error("BORROWED_STOCK_INVALID");
-        }
+        const stockResult = await applyAssetStockChange(tx, {
+          assetId: currentItem.asset.id,
+          roomId: location.roomId,
+          changes: {
+            borrowedQuantity: -returnQuantity,
+            [locationBucket]: returnQuantity,
+          },
+        });
 
-        const stockBefore: StockData = {
-          quantity: currentStock.quantity,
-          availableQuantity: currentStock.availableQuantity,
-          borrowedQuantity: currentStock.borrowedQuantity,
-          damagedQuantity: currentStock.damagedQuantity,
-          maintenanceQuantity: currentStock.maintenanceQuantity,
-          disposedQuantity: currentStock.disposedQuantity,
-        };
-
-        const stockAfter: StockData = {
-          quantity: currentStock.quantity,
-          availableQuantity:
-            currentStock.availableQuantity +
-            (isGood ? returnQuantity : 0),
-          borrowedQuantity:
-            currentStock.borrowedQuantity -
-            returnQuantity,
-          damagedQuantity:
-            currentStock.damagedQuantity +
-            (isDamaged ? returnQuantity : 0),
-          maintenanceQuantity:
-            currentStock.maintenanceQuantity,
-          disposedQuantity: currentStock.disposedQuantity,
-        };
-
-        validateStockBalance(stockAfter);
-
-        // 1. Perbarui jumlah pengembalian.
-        const updatedItem =
-          await tx.borrowingItem.updateMany({
-            where: {
-              id: currentItem.id,
-              returnedQuantity:
-                currentItem.returnedQuantity,
+        const updatedItem = await tx.borrowingItem.updateMany({
+          where: {
+            id: currentItem.id,
+            returnedQuantity: currentItem.returnedQuantity,
+          },
+          data: {
+            returnedQuantity: {
+              increment: returnQuantity,
             },
-            data: {
-              returnedQuantity: {
-                increment: returnQuantity,
-              },
-              ...(isDamaged
-                ? {
-                    returnedDamagedQuantity: {
-                      increment: returnQuantity,
-                    },
-                  }
-                : {}),
-              conditionAfter,
-              notes: notes || currentItem.notes,
-              returnedAt:
-                returnQuantity === currentOutstanding
-                  ? new Date()
-                  : currentItem.returnedAt,
-            },
-          });
+            ...(!isGood
+              ? {
+                  returnedDamagedQuantity: {
+                    increment: returnQuantity,
+                  },
+                }
+              : {}),
+            conditionAfter,
+            notes: notes || currentItem.notes,
+            returnedAt:
+              returnQuantity === currentOutstanding
+                ? new Date()
+                : currentItem.returnedAt,
+          },
+        });
 
         if (updatedItem.count !== 1) {
           throw new Error("RETURN_ALREADY_PROCESSED");
         }
 
-        // 2. Perbarui stok aset.
-        const stockUpdate = await tx.asset.updateMany({
-          where: {
-            id: currentStock.id,
-            ...assetScope,
-            borrowedQuantity: {
-              gte: returnQuantity,
-            },
-          },
-          data: {
-            borrowedQuantity: {
-              decrement: returnQuantity,
-            },
-            ...(isGood
-              ? {
-                  availableQuantity: {
-                    increment: returnQuantity,
-                  },
-                }
-              : {
-                  damagedQuantity: {
-                    increment: returnQuantity,
-                  },
-                }),
-            status: calculateAssetStatus(stockAfter),
-            ...(currentStock.trackingType === "INDIVIDUAL"
-              ? {
-                  condition: conditionAfter,
-                }
-              : {}),
-          },
-        });
-
-        if (stockUpdate.count !== 1) {
-          throw new Error("BORROWED_STOCK_INVALID");
-        }
-
-        // 3. Barang rusak otomatis dibuatkan laporan pemeliharaan.
         let maintenanceReportId: string | null = null;
 
-        if (isDamaged && maintenanceReportCode) {
+        if (!isGood && maintenanceReportCode) {
           const severity =
             conditionAfter === "MAJOR_DAMAGE"
               ? "HIGH"
@@ -874,13 +806,12 @@ export async function returnBorrowingItem(
             `Peminjam: ${currentItem.borrowing.borrowerName}. ` +
             `Kondisi barang: ${conditionAfter}. ` +
             `Jumlah unit rusak: ${returnQuantity}.` +
-            (notes
-              ? ` Catatan pengembalian: ${notes}`
-              : "");
+            (notes ? ` Catatan pengembalian: ${notes}` : "");
 
           const report = await tx.maintenanceReport.create({
             data: {
-              assetId: currentStock.id,
+              assetId: currentItem.asset.id,
+              stockLocationId: location.id,
               reporterId: user.id,
               reportCode: maintenanceReportCode,
               description,
@@ -899,13 +830,12 @@ export async function returnBorrowingItem(
               action: "CREATE",
               entityType: "MAINTENANCE_REPORT",
               entityId: report.id,
-              oldValues: null,
               newValues: {
                 reportCode: report.reportCode,
-                assetId: currentStock.id,
-                assetCode: currentStock.assetCode,
-                assetName: currentStock.name,
-                trackingType: currentStock.trackingType,
+                assetId: currentItem.asset.id,
+                stockLocationId: location.id,
+                assetCode: currentItem.asset.assetCode,
+                assetName: currentItem.asset.name,
                 borrowingId,
                 borrowingCode:
                   currentItem.borrowing.borrowingCode,
@@ -922,14 +852,13 @@ export async function returnBorrowingItem(
           );
         }
 
-        // 4. Perbarui kondisi agregat aset QUANTITY.
         let finalCondition = conditionAfter;
 
-        if (currentStock.trackingType === "QUANTITY") {
+        if (currentItem.asset.trackingType === "QUANTITY") {
           const activeReports =
             await tx.maintenanceReport.findMany({
               where: {
-                assetId: currentStock.id,
+                assetId: currentItem.asset.id,
                 status: {
                   in: ["REPORTED", "IN_PROGRESS"],
                 },
@@ -954,7 +883,7 @@ export async function returnBorrowingItem(
 
           await tx.asset.update({
             where: {
-              id: currentStock.id,
+              id: currentItem.asset.id,
             },
             data: {
               condition: finalCondition,
@@ -962,7 +891,6 @@ export async function returnBorrowingItem(
           });
         }
 
-        // 5. Periksa apakah semua barang sudah dikembalikan.
         const remainingItems =
           await tx.borrowingItem.findMany({
             where: {
@@ -976,13 +904,8 @@ export async function returnBorrowingItem(
 
         const allItemsReturned = remainingItems.every(
           (remainingItem) =>
-            remainingItem.returnedQuantity >=
-            remainingItem.quantity
+            remainingItem.returnedQuantity >= remainingItem.quantity
         );
-
-        const borrowingStatusAfter = allItemsReturned
-          ? "RETURNED"
-          : currentItem.borrowing.status;
 
         if (allItemsReturned) {
           await tx.borrowing.update({
@@ -995,7 +918,6 @@ export async function returnBorrowingItem(
           });
         }
 
-        // 6. Audit pengembalian.
         await createAuditLog(
           {
             userId: user.id,
@@ -1005,51 +927,49 @@ export async function returnBorrowingItem(
             oldValues: {
               returnedQuantity: currentItem.returnedQuantity,
               outstandingQuantity: currentOutstanding,
-              conditionAfter: currentItem.conditionAfter,
-              borrowingStatus: currentItem.borrowing.status,
               stock: stockBefore,
-              assetCondition: currentStock.condition,
+              assetCondition: currentItem.asset.condition,
             },
             newValues: {
               borrowingId,
               borrowingCode:
                 currentItem.borrowing.borrowingCode,
-              assetId: currentStock.id,
-              assetCode: currentStock.assetCode,
-              assetName: currentStock.name,
+              assetId: currentItem.asset.id,
+              assetCode: currentItem.asset.assetCode,
+              assetName: currentItem.asset.name,
+              stockLocationId: location.id,
               returnQuantity,
               returnedQuantity:
                 currentItem.returnedQuantity + returnQuantity,
               outstandingQuantity:
                 currentOutstanding - returnQuantity,
               conditionAfter,
-              stockDestination: isGood
-                ? "AVAILABLE"
-                : "DAMAGED",
-              stock: stockAfter,
+              stockDestination: isGood ? "AVAILABLE" : "DAMAGED",
+              stock: stockResult.nextAsset,
               assetCondition: finalCondition,
               maintenanceReportId,
               maintenanceReportCode,
-              borrowingStatus: borrowingStatusAfter,
+              borrowingStatus: allItemsReturned
+                ? "RETURNED"
+                : currentItem.borrowing.status,
               notes: notes || currentItem.notes || null,
             },
           },
           tx
         );
 
-        // 7. Audit perubahan kondisi agregat aset.
         if (
-          currentStock.trackingType === "QUANTITY" &&
-          currentStock.condition !== finalCondition
+          currentItem.asset.trackingType === "QUANTITY" &&
+          currentItem.asset.condition !== finalCondition
         ) {
           await createAuditLog(
             {
               userId: user.id,
               action: "UPDATE",
               entityType: "ASSET",
-              entityId: currentStock.id,
+              entityId: currentItem.asset.id,
               oldValues: {
-                condition: currentStock.condition,
+                condition: currentItem.asset.condition,
               },
               newValues: {
                 condition: finalCondition,
@@ -1087,15 +1007,6 @@ export async function returnBorrowingItem(
 
     if (
       error instanceof Error &&
-      error.message === "INVALID_RETURN_QUANTITY"
-    ) {
-      redirect(
-        `/dashboard/borrowings/${borrowingId}?error=invalid_quantity`
-      );
-    }
-
-    if (
-      error instanceof Error &&
       error.message === "STOCK_BALANCE_INVALID"
     ) {
       redirect(
@@ -1105,7 +1016,11 @@ export async function returnBorrowingItem(
 
     if (
       error instanceof Error &&
-      error.message === "BORROWED_STOCK_INVALID"
+      (
+        error.message === "STOCK_LOCATION_BALANCE_INVALID" ||
+        error.message === "STOCK_LOCATION_UPDATE_FAILED" ||
+        error.message === "ASSET_STOCK_UPDATE_FAILED"
+      )
     ) {
       redirect(
         `/dashboard/borrowings/${borrowingId}?error=stock_invalid`
@@ -1118,7 +1033,6 @@ export async function returnBorrowingItem(
   }
 
   refreshBorrowingPages();
-
   revalidatePath("/dashboard/maintenance");
   revalidatePath("/dashboard/reports/maintenance");
 
@@ -1130,12 +1044,8 @@ export async function returnBorrowingItem(
 /**
  * MEMBATALKAN PEMINJAMAN
  *
- * Ketentuan:
-  * - Hanya BORROWED.
- * - Tidak boleh ada barang yang sudah dikembalikan.
- * - Seluruh stok dikembalikan dari borrowedQuantity
- *   ke availableQuantity.
- * - Semua perubahan dalam satu transaksi.
+ * Hanya bisa dilakukan jika belum ada pengembalian.
+ * Stok dikembalikan ke lokasi asal masing-masing item.
  */
 export async function cancelBorrowing(formData: FormData) {
   const user = await requireAssetUser();
@@ -1151,21 +1061,38 @@ export async function cancelBorrowing(formData: FormData) {
   try {
     await prisma.$transaction(
       async (tx) => {
-        // 1. Ambil data peminjaman dan seluruh item.
         const borrowing = await tx.borrowing.findFirst({
           where: {
             id: borrowingId,
-            status: {
-              in: ["BORROWED"],
-            },
+            status: "BORROWED",
           },
           include: {
             items: {
-              select: {
-                id: true,
-                assetId: true,
-                quantity: true,
-                returnedQuantity: true,
+              include: {
+                asset: {
+                  select: {
+                    id: true,
+                    assetCode: true,
+                    name: true,
+                    trackingType: true,
+                    quantity: true,
+                    availableQuantity: true,
+                    borrowedQuantity: true,
+                    damagedQuantity: true,
+                    maintenanceQuantity: true,
+                    disposedQuantity: true,
+                  },
+                },
+                stockLocation: {
+                  include: {
+                    room: {
+                      select: {
+                        id: true,
+                        managementUnit: true,
+                      },
+                    },
+                  },
+                },
               },
             },
           },
@@ -1179,20 +1106,19 @@ export async function cancelBorrowing(formData: FormData) {
           throw new Error("BORROWING_ITEMS_EMPTY");
         }
 
-        // 2. Tolak jika pernah ada pengembalian.
-        const hasReturnedItem = borrowing.items.some(
-          (item) => item.returnedQuantity > 0
-        );
-
-        if (hasReturnedItem) {
+        if (
+          borrowing.items.some(
+            (item) => item.returnedQuantity > 0
+          )
+        ) {
           throw new Error("BORROWING_ALREADY_RETURNED");
         }
 
-        // 3. Validasi seluruh item dan stok.
         const stockChanges: Array<{
           assetId: string;
           assetCode: string;
           assetName: string;
+          stockLocationId: string;
           quantity: number;
           before: StockData;
           after: StockData;
@@ -1207,6 +1133,12 @@ export async function cancelBorrowing(formData: FormData) {
             throw new Error("BORROWING_DATA_INVALID");
           }
 
+          if (
+            !canAccessLocation(item.stockLocation, user.role)
+          ) {
+            throw new Error("ASSET_UNAVAILABLE");
+          }
+
           const asset = await tx.asset.findFirst({
             where: {
               id: item.assetId,
@@ -1216,7 +1148,6 @@ export async function cancelBorrowing(formData: FormData) {
               id: true,
               assetCode: true,
               name: true,
-              trackingType: true,
               quantity: true,
               availableQuantity: true,
               borrowedQuantity: true,
@@ -1230,95 +1161,46 @@ export async function cancelBorrowing(formData: FormData) {
             throw new Error("ASSET_UNAVAILABLE");
           }
 
-          validateStockBalance(asset);
+          const before = getStockData(asset);
+          validateStockBalance(before);
 
-          if (
-            asset.borrowedQuantity < item.quantity
-          ) {
-            throw new Error("BORROWED_STOCK_INVALID");
-          }
-
-          if (
-            asset.trackingType === "INDIVIDUAL" &&
-            (
-              asset.quantity !== 1 ||
-              item.quantity !== 1
-            )
-          ) {
-            throw new Error("STOCK_BALANCE_INVALID");
-          }
-
-          const before: StockData = {
-            quantity: asset.quantity,
-            availableQuantity: asset.availableQuantity,
-            borrowedQuantity: asset.borrowedQuantity,
-            damagedQuantity: asset.damagedQuantity,
-            maintenanceQuantity: asset.maintenanceQuantity,
-            disposedQuantity: asset.disposedQuantity,
-          };
-
-          const after: StockData = {
-            quantity: asset.quantity,
-            availableQuantity:
-              asset.availableQuantity + item.quantity,
-            borrowedQuantity:
-              asset.borrowedQuantity - item.quantity,
-            damagedQuantity: asset.damagedQuantity,
-            maintenanceQuantity: asset.maintenanceQuantity,
-            disposedQuantity: asset.disposedQuantity,
-          };
-
-          validateStockBalance(after);
-
-          // 4. Kembalikan stok ke tersedia.
-          const stockUpdate = await tx.asset.updateMany({
-            where: {
-              id: asset.id,
-              ...assetScope,
-              trackingType: asset.trackingType,
-              quantity: asset.quantity,
-              availableQuantity: asset.availableQuantity,
-              borrowedQuantity: {
-                equals: asset.borrowedQuantity,
-                gte: item.quantity,
-              },
-              damagedQuantity: asset.damagedQuantity,
-              maintenanceQuantity: asset.maintenanceQuantity,
-              disposedQuantity: asset.disposedQuantity,
-            },
-            data: {
-              availableQuantity: {
-                increment: item.quantity,
-              },
-              borrowedQuantity: {
-                decrement: item.quantity,
-              },
-              status: calculateAssetStatus(after),
+          const result = await applyAssetStockChange(tx, {
+            assetId: asset.id,
+            roomId: item.stockLocation.roomId,
+            changes: {
+              borrowedQuantity: -item.quantity,
+              availableQuantity: item.quantity,
             },
           });
-
-          if (stockUpdate.count !== 1) {
-            throw new Error("STOCK_UPDATE_FAILED");
-          }
 
           stockChanges.push({
             assetId: asset.id,
             assetCode: asset.assetCode,
             assetName: asset.name,
+            stockLocationId: item.stockLocationId,
             quantity: item.quantity,
-            before,
-            after,
+            before: {
+              ...before,
+              availableQuantity:
+                result.previousAsset.availableQuantity,
+              borrowedQuantity:
+                result.previousAsset.borrowedQuantity,
+            },
+            after: {
+              ...before,
+              availableQuantity:
+                result.nextAsset.availableQuantity,
+              borrowedQuantity:
+                result.nextAsset.borrowedQuantity,
+            },
           });
         }
 
-        // 5. Ubah status peminjaman secara bersyarat.
         const borrowingUpdate =
           await tx.borrowing.updateMany({
             where: {
               id: borrowing.id,
-              status: {
-                in: ["BORROWED"],
-              },
+              status: "BORROWED",
             },
             data: {
               status: "CANCELLED",
@@ -1329,7 +1211,6 @@ export async function cancelBorrowing(formData: FormData) {
           throw new Error("BORROWING_STATUS_CONFLICT");
         }
 
-        // 6. Catat audit pembatalan.
         await createAuditLog(
           {
             userId: user.id,
@@ -1342,6 +1223,7 @@ export async function cancelBorrowing(formData: FormData) {
               borrowerName: borrowing.borrowerName,
               items: borrowing.items.map((item) => ({
                 assetId: item.assetId,
+                stockLocationId: item.stockLocationId,
                 quantity: item.quantity,
                 returnedQuantity: item.returnedQuantity,
               })),
@@ -1350,14 +1232,14 @@ export async function cancelBorrowing(formData: FormData) {
               borrowingCode: borrowing.borrowingCode,
               status: "CANCELLED",
               cancelledBy: user.id,
-              cancellationReason: "Dibatalkan sebelum pengembalian.",
+              cancellationReason:
+                "Dibatalkan sebelum pengembalian.",
               stockChanges,
             },
           },
           tx
         );
 
-        // 7. Audit perubahan stok setiap aset.
         for (const change of stockChanges) {
           await createAuditLog(
             {
@@ -1367,22 +1249,15 @@ export async function cancelBorrowing(formData: FormData) {
               entityId: change.assetId,
               oldValues: {
                 assetCode: change.assetCode,
-                availableQuantity:
-                  change.before.availableQuantity,
-                borrowedQuantity:
-                  change.before.borrowedQuantity,
                 stock: change.before,
               },
               newValues: {
                 assetCode: change.assetCode,
-                availableQuantity:
-                  change.after.availableQuantity,
-                borrowedQuantity:
-                  change.after.borrowedQuantity,
                 stock: change.after,
                 source: "BORROWING_CANCELLATION",
                 borrowingId: borrowing.id,
                 borrowingCode: borrowing.borrowingCode,
+                stockLocationId: change.stockLocationId,
               },
             },
             tx
@@ -1416,16 +1291,10 @@ export async function cancelBorrowing(formData: FormData) {
 
     if (
       error instanceof Error &&
-      error.message === "BORROWING_ITEMS_EMPTY"
-    ) {
-      redirect(
-        `/dashboard/borrowings/${borrowingId}?error=invalid`
-      );
-    }
-
-    if (
-      error instanceof Error &&
-      error.message === "BORROWING_DATA_INVALID"
+      (
+        error.message === "BORROWING_ITEMS_EMPTY" ||
+        error.message === "BORROWING_DATA_INVALID"
+      )
     ) {
       redirect(
         `/dashboard/borrowings/${borrowingId}?error=invalid`
@@ -1436,18 +1305,11 @@ export async function cancelBorrowing(formData: FormData) {
       error instanceof Error &&
       (
         error.message === "ASSET_UNAVAILABLE" ||
-        error.message === "BORROWED_STOCK_INVALID" ||
-        error.message === "STOCK_UPDATE_FAILED"
+        error.message === "STOCK_BALANCE_INVALID" ||
+        error.message === "STOCK_LOCATION_BALANCE_INVALID" ||
+        error.message === "STOCK_LOCATION_UPDATE_FAILED" ||
+        error.message === "ASSET_STOCK_UPDATE_FAILED"
       )
-    ) {
-      redirect(
-        `/dashboard/borrowings/${borrowingId}?error=stock_invalid`
-      );
-    }
-
-    if (
-      error instanceof Error &&
-      error.message === "STOCK_BALANCE_INVALID"
     ) {
       redirect(
         `/dashboard/borrowings/${borrowingId}?error=stock_invalid`
