@@ -1,4 +1,6 @@
 
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { connection } from "next/server";
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
@@ -93,7 +95,15 @@ type StockTotals = {
   disposed: number;
 };
 
-function calculateStock(locations: StockLocation[]): StockTotals {
+type SchoolLogo = {
+  buffer: Buffer;
+  filePath: string;
+  extension: "png" | "jpeg";
+};
+
+function calculateStock(
+  locations: StockLocation[],
+): StockTotals {
   return locations.reduce(
     (totals, location) => {
       totals.available += location.availableQuantity;
@@ -122,7 +132,9 @@ function calculateStock(locations: StockLocation[]): StockTotals {
   );
 }
 
-function getLocationLabels(locations: StockLocation[]) {
+function getLocationLabels(
+  locations: StockLocation[],
+) {
   return locations
     .filter((location) => {
       const quantity =
@@ -135,9 +147,12 @@ function getLocationLabels(locations: StockLocation[]) {
       return quantity > 0;
     })
     .map((location) => {
-      const roomName = location.room?.name ?? "Belum ditempatkan";
+      const roomName =
+        location.room?.name ?? "Belum ditempatkan";
+
       const buildingName =
-        location.room?.building.name ?? "Lokasi belum ditentukan";
+        location.room?.building.name ??
+        "Lokasi belum ditentukan";
 
       const quantity =
         location.availableQuantity +
@@ -148,6 +163,45 @@ function getLocationLabels(locations: StockLocation[]) {
 
       return `${buildingName} / ${roomName} (${quantity} unit)`;
     });
+}
+
+/**
+ * Mengambil logo sekolah dari folder public/uploads/school.
+ * PNG dan JPG/JPEG didukung oleh ExcelJS dan PDFKit.
+ */
+async function getSchoolLogo(
+  logoUrl: string | null | undefined,
+): Promise<SchoolLogo | null> {
+  if (!logoUrl || !logoUrl.startsWith("/uploads/school/")) {
+    return null;
+  }
+
+  const filename = path.basename(logoUrl);
+  const extension = path.extname(filename).toLowerCase();
+
+  if (![".png", ".jpg", ".jpeg"].includes(extension)) {
+    return null;
+  }
+
+  try {
+    const filePath = path.join(
+      process.cwd(),
+      "public",
+      "uploads",
+      "school",
+      filename,
+    );
+
+    const buffer = await readFile(filePath);
+
+    return {
+      buffer,
+      filePath,
+      extension: extension === ".png" ? "png" : "jpeg",
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function GET(request: Request) {
@@ -238,6 +292,57 @@ export async function GET(request: Request) {
   };
 
   // ==========================================
+  // IDENTITAS SEKOLAH
+  // ==========================================
+
+  const schoolSetting = await prisma.schoolSetting.findFirst({
+    select: {
+      schoolName: true,
+      npsn: true,
+      academicYear: true,
+      address: true,
+      phone: true,
+      email: true,
+      logoUrl: true,
+    },
+  });
+
+  const schoolName =
+    schoolSetting?.schoolName?.trim() || "Nama Sekolah";
+
+  const schoolNpsn = schoolSetting?.npsn?.trim() || "";
+  const academicYear =
+    schoolSetting?.academicYear?.trim() || "";
+
+  const schoolAddress =
+    schoolSetting?.address?.trim() || "";
+
+  const schoolPhone =
+    schoolSetting?.phone?.trim() || "";
+
+  const schoolEmail =
+    schoolSetting?.email?.trim() || "";
+
+  const schoolLogo = await getSchoolLogo(
+    schoolSetting?.logoUrl,
+  );
+
+  const schoolDetails = [
+    schoolNpsn ? `NPSN: ${schoolNpsn}` : "",
+    academicYear ? `Tahun Ajaran: ${academicYear}` : "",
+  ]
+    .filter(Boolean)
+    .join(" | ");
+
+  const schoolContact = [
+    schoolAddress,
+    schoolPhone ? `Telp. ${schoolPhone}` : "",
+    schoolEmail,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+
+  // ==========================================
   // AMBIL ASET DAN STOK SESUAI AKSES
   // ==========================================
 
@@ -282,10 +387,12 @@ export async function GET(request: Request) {
     ],
   });
 
-  // Seluruh angka stok di bawah ini dihitung dari
-  // stockLocations yang sudah dibatasi berdasarkan unit.
+  // Semua angka stok dihitung dari stockLocations
+  // yang sudah dibatasi berdasarkan unit pengelolaan.
   const exportRows = assets.map((asset) => {
-    const locations = asset.stockLocations as StockLocation[];
+    const locations =
+      asset.stockLocations as StockLocation[];
+
     const stock = calculateStock(locations);
 
     return {
@@ -322,43 +429,105 @@ export async function GET(request: Request) {
       { header: "Kategori", key: "category", width: 20 },
       { header: "Merek", key: "brand", width: 18 },
       { header: "Model", key: "model", width: 18 },
-      { header: "Jenis Pencatatan", key: "tracking", width: 20 },
+      {
+        header: "Jenis Pencatatan",
+        key: "tracking",
+        width: 20,
+      },
       { header: "Jumlah", key: "quantity", width: 12 },
       { header: "Tersedia", key: "available", width: 12 },
       { header: "Dipinjam", key: "borrowed", width: 12 },
       { header: "Rusak", key: "damaged", width: 12 },
-      { header: "Perbaikan", key: "maintenance", width: 14 },
+      {
+        header: "Perbaikan",
+        key: "maintenance",
+        width: 14,
+      },
       { header: "Dihapus", key: "disposed", width: 12 },
       { header: "Kondisi", key: "condition", width: 18 },
       { header: "Status", key: "status", width: 20 },
-      { header: "Gedung / Ruangan", key: "location", width: 45 },
+      {
+        header: "Gedung / Ruangan",
+        key: "location",
+        width: 45,
+      },
     ];
 
-    worksheet.mergeCells("A1:P1");
+    // ==========================================
+    // IDENTITAS SEKOLAH EXCEL
+    // ==========================================
 
-    worksheet.getCell("A1").value =
-      "LAPORAN INVENTARIS SARANA DAN PRASARANA";
+    worksheet.mergeCells("A1:B4");
+    worksheet.mergeCells("C1:P1");
+    worksheet.mergeCells("C2:P2");
+    worksheet.mergeCells("C3:P3");
+    worksheet.mergeCells("C4:P4");
 
-    worksheet.getCell("A1").font = {
+    worksheet.getCell("C1").value = schoolName;
+    worksheet.getCell("C1").font = {
       bold: true,
-      size: 14,
+      size: 16,
+      color: { argb: "FF111827" },
     };
-
-    worksheet.getCell("A1").alignment = {
+    worksheet.getCell("C1").alignment = {
       horizontal: "center",
       vertical: "middle",
     };
 
-    worksheet.mergeCells("A2:P2");
-
-    worksheet.getCell("A2").value =
-      `Tanggal ekspor: ${formatDate(exportedAt)}`;
-
-    worksheet.getCell("A2").alignment = {
+    worksheet.getCell("C2").value = schoolDetails || " ";
+    worksheet.getCell("C2").font = {
+      size: 10,
+      color: { argb: "FF475569" },
+    };
+    worksheet.getCell("C2").alignment = {
       horizontal: "center",
+      vertical: "middle",
     };
 
-    worksheet.addRow([]);
+    worksheet.getCell("C3").value = schoolContact || " ";
+    worksheet.getCell("C3").font = {
+      size: 9,
+      color: { argb: "FF475569" },
+    };
+    worksheet.getCell("C3").alignment = {
+      horizontal: "center",
+      vertical: "middle",
+      wrapText: true,
+    };
+
+    worksheet.getCell("C4").value =
+      "LAPORAN INVENTARIS SARANA DAN PRASARANA";
+
+    worksheet.getCell("C4").font = {
+      bold: true,
+      size: 12,
+      color: { argb: "FF1D4ED8" },
+    };
+
+    worksheet.getCell("C4").alignment = {
+      horizontal: "center",
+      vertical: "middle",
+    };
+
+    worksheet.getRow(1).height = 28;
+    worksheet.getRow(2).height = 20;
+    worksheet.getRow(3).height = 25;
+    worksheet.getRow(4).height = 25;
+    worksheet.getRow(5).height = 12;
+
+    // ExcelJS membaca file logo langsung dari disk.
+    if (schoolLogo) {
+      const imageId = workbook.addImage({
+        filename: schoolLogo.filePath,
+        extension: schoolLogo.extension,
+      });
+
+      worksheet.addImage(imageId, "A1:B4");
+    }
+
+    // ==========================================
+    // HEADER TABEL
+    // ==========================================
 
     const headerRow = worksheet.addRow(
       worksheet.columns.map((column) => column.header),
@@ -389,6 +558,12 @@ export async function GET(request: Request) {
         right: { style: "thin" },
       };
     });
+
+    headerRow.height = 32;
+
+    // ==========================================
+    // DATA INVENTARIS
+    // ==========================================
 
     exportRows.forEach((rowData, index) => {
       const { asset, stock, locations } = rowData;
@@ -437,13 +612,13 @@ export async function GET(request: Request) {
     worksheet.views = [
       {
         state: "frozen",
-        ySplit: 4,
+        ySplit: 6,
       },
     ];
 
     worksheet.autoFilter = {
-      from: "A4",
-      to: "P4",
+      from: "A6",
+      to: "P6",
     };
 
     const buffer = await workbook.xlsx.writeBuffer();
@@ -489,25 +664,9 @@ export async function GET(request: Request) {
 
       doc.on("error", reject);
 
-      doc
-        .fontSize(15)
-        .font("Helvetica-Bold")
-        .text(
-          "LAPORAN INVENTARIS SARANA DAN PRASARANA",
-          { align: "center" },
-        );
-
-      doc.moveDown(0.4);
-
-      doc
-        .fontSize(9)
-        .font("Helvetica")
-        .text(
-          `Tanggal ekspor: ${formatDate(exportedAt)}`,
-          { align: "center" },
-        );
-
-      doc.moveDown(1);
+      // ==========================================
+      // KONFIGURASI TABEL
+      // ==========================================
 
       const columns = [
         { title: "No", width: 22 },
@@ -535,7 +694,143 @@ export async function GET(request: Request) {
       const rowHeight = 34;
       const bottomLimit = 545;
 
-      let y = doc.y;
+      let y = 0;
+
+      // ==========================================
+      // HEADER IDENTITAS SEKOLAH PDF
+      // ==========================================
+
+      function drawDocumentHeader() {
+        const headerTop = 25;
+
+        // Logo sekolah
+        const logoX = 35;
+        const logoY = 27;
+        const logoSize = 70;
+
+        if (schoolLogo) {
+          try {
+            doc.image(
+              schoolLogo.buffer,
+              logoX,
+              logoY,
+              {
+                fit: [logoSize, logoSize],
+                align: "center",
+                valign: "center",
+              },
+            );
+          } catch {
+            // Tetap lanjutkan ekspor tanpa logo.
+          }
+        }
+
+        // Area identitas sekolah dibuat simetris
+        // terhadap titik tengah halaman PDF.
+        const textX = 105;
+        const textWidth = doc.page.width - 210;
+
+        // Nama sekolah
+        doc
+          .fillColor("#111827")
+          .font("Helvetica-Bold")
+          .fontSize(17)
+          .text(
+            schoolName,
+            textX,
+            headerTop + 7,
+            {
+              width: textWidth,
+              align: "center",
+              height: 23,
+              ellipsis: true,
+            },
+          );
+
+        // NPSN dan tahun ajaran
+        if (schoolDetails) {
+          doc
+            .fillColor("#475569")
+            .font("Helvetica")
+            .fontSize(8.5)
+            .text(
+              schoolDetails,
+              textX,
+              headerTop + 34,
+              {
+                width: textWidth,
+                align: "center",
+                height: 13,
+                ellipsis: true,
+              },
+            );
+        }
+
+        // Alamat dan kontak sekolah
+        if (schoolContact) {
+          doc
+            .fillColor("#475569")
+            .font("Helvetica")
+            .fontSize(7.5)
+            .text(
+              schoolContact,
+              textX,
+              headerTop + 51,
+              {
+                width: textWidth,
+                align: "center",
+                height: 15,
+                ellipsis: true,
+              },
+            );
+        }
+
+        // Garis pemisah kop sekolah
+        doc
+          .moveTo(30, headerTop + 82)
+          .lineTo(doc.page.width - 30, headerTop + 82)
+          .lineWidth(1)
+          .strokeColor("#CBD5E1")
+          .stroke();
+
+        // Judul laporan
+        doc
+          .fillColor("#1D4ED8")
+          .font("Helvetica-Bold")
+          .fontSize(11.5)
+          .text(
+            "LAPORAN INVENTARIS SARANA DAN PRASARANA",
+            30,
+            headerTop + 92,
+            {
+              width: doc.page.width - 60,
+              align: "center",
+              height: 17,
+            },
+          );
+
+        // Tanggal ekspor
+        doc
+          .fillColor("#64748B")
+          .font("Helvetica")
+          .fontSize(8)
+          .text(
+            `Tanggal ekspor: ${formatDate(exportedAt)}`,
+            30,
+            headerTop + 113,
+            {
+              width: doc.page.width - 60,
+              align: "center",
+              height: 12,
+            },
+          );
+
+        return headerTop + 145;
+      }
+
+      // ==========================================
+      // HEADER TABEL PDF
+      // ==========================================
 
       function drawTableHeader() {
         let x = startX;
@@ -566,7 +861,12 @@ export async function GET(request: Request) {
         y += rowHeight;
       }
 
+      // ==========================================
+      // BARIS DATA PDF
+      // ==========================================
+
       function drawTableRow(values: string[]) {
+        // Pindah halaman jika ruang tabel tidak cukup.
         if (y + rowHeight > bottomLimit) {
           doc.addPage({
             size: "A4",
@@ -579,7 +879,7 @@ export async function GET(request: Request) {
             },
           });
 
-          y = 35;
+          y = drawDocumentHeader();
           drawTableHeader();
         }
 
@@ -614,6 +914,11 @@ export async function GET(request: Request) {
         y += rowHeight;
       }
 
+      // ==========================================
+      // CETAK DOKUMEN
+      // ==========================================
+
+      y = drawDocumentHeader();
       drawTableHeader();
 
       exportRows.forEach((rowData, index) => {
@@ -640,6 +945,7 @@ export async function GET(request: Request) {
         ]);
       });
 
+      // Pesan jika tidak ada data.
       if (exportRows.length === 0) {
         doc
           .fillColor("#64748B")
@@ -651,6 +957,10 @@ export async function GET(request: Request) {
             y + 10,
           );
       }
+
+      // ==========================================
+      // FOOTER SETIAP HALAMAN
+      // ==========================================
 
       const range = doc.bufferedPageRange();
 

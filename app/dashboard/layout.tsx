@@ -1,3 +1,4 @@
+
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -31,7 +32,6 @@ async function AuthenticatedLayout({
     redirect("/login");
   }
 
-  // Validasi akun langsung ke database.
   const currentUser = await prisma.user.findUnique({
     where: {
       id: session.user.id,
@@ -45,7 +45,6 @@ async function AuthenticatedLayout({
     },
   });
 
-  // Pastikan akun masih tersedia dan aktif.
   if (
     !currentUser ||
     !currentUser.isActive ||
@@ -54,10 +53,17 @@ async function AuthenticatedLayout({
     redirect("/login?error=account_disabled");
   }
 
-  // Pastikan pengguna hanya memiliki salah satu dari tiga role baru.
   if (!isUserRole(currentUser.role)) {
     redirect("/login?error=invalid_role");
   }
+
+  // Ambil identitas sekolah.
+  const school = await prisma.schoolSetting.findFirst({
+    select: {
+      schoolName: true,
+      logoUrl: true,
+    },
+  });
 
   return (
     <DashboardShell
@@ -65,6 +71,10 @@ async function AuthenticatedLayout({
         name: currentUser.name ?? "Pengguna",
         email: currentUser.email ?? "",
         role: currentUser.role,
+      }}
+      school={{
+        name: school?.schoolName ?? "Nama Sekolah",
+        logoUrl: school?.logoUrl ?? null,
       }}
     >
       {children}

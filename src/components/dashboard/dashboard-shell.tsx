@@ -1,6 +1,6 @@
 
 "use client";
-
+import Image from "next/image";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -48,6 +48,10 @@ type DashboardShellProps = {
     name: string;
     email: string;
     role: UserRole;
+  };
+  school: {
+    name: string;
+    logoUrl: string | null;
   };
 };
 
@@ -265,6 +269,7 @@ function getPageTitle(pathname: string) {
 export default function DashboardShell({
   children,
   user,
+  school,
 }: DashboardShellProps) {
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -295,23 +300,35 @@ export default function DashboardShell({
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         } lg:translate-x-0`}
       >
+        
         {/* Brand */}
-        <div className="flex h-[76px] shrink-0 items-center justify-between border-b border-white/10 px-5">
+        <div className="flex min-h-[76px] shrink-0 items-center justify-between border-b border-white/10 px-5 py-3">
           <Link
             href="/dashboard"
-            className="flex items-center gap-3"
+            className="flex min-w-0 items-center gap-3"
             onClick={() => setSidebarOpen(false)}
           >
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 shadow-lg shadow-blue-900/40">
-              <School size={24} className="text-white" />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-lg shadow-blue-900/20">
+              {school.logoUrl ? (
+                <Image
+                  src={school.logoUrl}
+                  alt={`Logo ${school.name}`}
+                  width={44}
+                  height={44}
+                  className="h-full w-full object-contain p-1"
+                />
+              ) : (
+                <School size={24} className="text-blue-600" />
+              )}
             </div>
 
-            <div>
+            <div className="min-w-0">
               <h1 className="text-lg font-extrabold tracking-wide text-white">
                 SIMSARPRAS
               </h1>
-              <p className="text-[11px] font-medium text-slate-400">
-                School Asset Management
+
+              <p className="truncate text-[11px] font-medium text-slate-400">
+                {school.name}
               </p>
             </div>
           </Link>
