@@ -12,12 +12,15 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
+  FileSpreadsheet,
+  Download,
 } from "lucide-react";
 
 import { prisma } from "@/src/lib/prisma";
 import {
   requireAssetUser,
   getManagedUnit,
+  getAssetScopeWhere,
 } from "@/src/lib/asset-access";
 
 // ==========================================
@@ -67,6 +70,10 @@ function getUnitStyle(unit: string) {
   return styles[unit] ?? "bg-slate-100 text-slate-700";
 }
 
+function formatNumber(value: number) {
+  return value.toLocaleString("id-ID");
+}
+
 // ==========================================
 // HALAMAN UTAMA
 // ==========================================
@@ -94,6 +101,7 @@ async function LocationsReportContent({
   const params = await searchParams;
 
   const managedUnit = getManagedUnit(user.role);
+  const assetScope = getAssetScopeWhere(user.role);
 
   const search = params.search?.trim() ?? "";
   const buildingId = params.buildingId ?? "";
@@ -181,11 +189,11 @@ async function LocationsReportContent({
               },
             },
             {
-              placements: {
+              stockLocations: {
                 some: {
-                  endDate: null,
                   asset: {
                     is: {
+                      ...assetScope,
                       OR: [
                         {
                           assetCode: {
@@ -246,69 +254,72 @@ async function LocationsReportContent({
   };
 
   // ==========================================
-  // STATISTIK LOKASI
+  // STATISTIK BERDASARKAN STOK LOKASI
   // ==========================================
 
   const [
-    totalBuildings,
-    totalRooms,
-    totalAssets,
-    totalPlacedQuantity,
+    totalRecords,
+    matchingRooms,
   ] = await Promise.all([
-    prisma.building.count({
-      where: buildingWhere,
-    }),
-
     prisma.room.count({
-      where: {
-        status: "ACTIVE",
-        ...roomUnitWhere,
-      },
+      where: finalRoomWhere,
     }),
 
-    prisma.asset.count({
-      where: {
-        placements: {
-          some: {
-            endDate: null,
-            room: {
-              is: {
-                status: "ACTIVE",
-                ...roomUnitWhere,
-              },
-            },
-          },
-        },
-      },
-    }),
+    prisma.room.findMany({
+      where: finalRoomWhere,
 
-    prisma.asset.aggregate({
-      where: {
-        placements: {
-          some: {
-            endDate: null,
-            room: {
-              is: {
-                status: "ACTIVE",
-                ...roomUnitWhere,
-              },
+      select: {
+        id: true,
+        buildingId: true,
+
+        stockLocations: {
+          where: {
+            asset: {
+              is: assetScope,
             },
           },
+
+          select: {
+            assetId: true,
+            availableQuantity: true,
+            borrowedQuantity: true,
+            damagedQuantity: true,
+            maintenanceQuantity: true,
+            disposedQuantity: true,
+          },
         },
-      },
-      _sum: {
-        quantity: true,
       },
     }),
   ]);
 
+  const totalBuildings = new Set(
+    matchingRooms.map((room) => room.buildingId)
+  ).size;
+
+  const totalRooms = totalRecords;
+
+  const allStockLocations = matchingRooms.flatMap(
+    (room) => room.stockLocations
+  );
+
+  const totalAssets = new Set(
+    allStockLocations.map((location) => location.assetId)
+  ).size;
+
+  const totalPlacedQuantity = allStockLocations.reduce(
+    (total, location) =>
+      total +
+      location.availableQuantity +
+      location.borrowedQuantity +
+      location.damagedQuantity +
+      location.maintenanceQuantity +
+      location.disposedQuantity,
+    0
+  );
+
   // ==========================================
   // PAGINATION
   // ==========================================
-
-  const totalRecords = await prisma.room.count({
-    where: finalRoomWhere,
-  });
 
   const totalPages = Math.max(
     1,
@@ -333,9 +344,11 @@ async function LocationsReportContent({
         },
       },
 
-      placements: {
+      stockLocations: {
         where: {
-          endDate: null,
+          asset: {
+            is: assetScope,
+          },
         },
 
         include: {
@@ -344,20 +357,14 @@ async function LocationsReportContent({
               id: true,
               assetCode: true,
               name: true,
-              trackingType: true,
-              quantity: true,
-              availableQuantity: true,
-              borrowedQuantity: true,
-              damagedQuantity: true,
-              maintenanceQuantity: true,
-              disposedQuantity: true,
-              status: true,
             },
           },
         },
 
         orderBy: {
-          startDate: "desc",
+          asset: {
+            name: "asc",
+          },
         },
       },
     },
@@ -385,9 +392,11 @@ async function LocationsReportContent({
     const query = new URLSearchParams();
 
     if (search) query.set("search", search);
+
     if (validBuildingId) {
       query.set("buildingId", validBuildingId);
     }
+
     if (selectedUnit && !managedUnit) {
       query.set("unit", selectedUnit);
     }
@@ -398,13 +407,37 @@ async function LocationsReportContent({
   }
 
   // ==========================================
+  // URL EXPORT
+  // ==========================================
+
+  function getExportUrl(format: "xlsx" | "pdf") {
+    const query = new URLSearchParams();
+
+    query.set("format", format);
+
+    if (search) {
+      query.set("search", search);
+    }
+
+    if (validBuildingId) {
+      query.set("buildingId", validBuildingId);
+    }
+
+    if (selectedUnit && !managedUnit) {
+      query.set("unit", selectedUnit);
+    }
+
+    return `/api/reports/locations?${query.toString()}`;
+  }
+
+  // ==========================================
   // TAMPILAN
   // ==========================================
 
   return (
     <div className="space-y-6">
       {/* HEADER */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <Link
             href="/dashboard/reports"
@@ -422,13 +455,35 @@ async function LocationsReportContent({
           <p className="mt-1 text-sm text-slate-600">
             Pantau persebaran aset berdasarkan gedung dan ruangan.
           </p>
+
+          {managedUnit && (
+            <div className="mt-3 inline-flex items-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-800">
+              Unit: {getUnitLabel(managedUnit)}
+            </div>
+          )}
         </div>
 
-        {managedUnit && (
-          <div className="inline-flex w-fit items-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-800">
-            Unit: {getUnitLabel(managedUnit)}
-          </div>
-        )}
+
+        {/* EXPORT */}
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={getExportUrl("xlsx")}
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-300 bg-white px-4 py-2.5 text-sm font-semibold text-emerald-700 shadow-sm transition hover:bg-emerald-50"
+          >
+            <FileSpreadsheet size={17} />
+            Export Excel
+            <Download size={14} />
+          </a>
+
+          <a
+            href={getExportUrl("pdf")}
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-red-300 bg-white px-4 py-2.5 text-sm font-semibold text-red-700 shadow-sm transition hover:bg-red-50"
+          >
+            <FileText size={17} />
+            Export PDF
+            <Download size={14} />
+          </a>
+        </div>
       </div>
 
       {/* STATISTIK */}
@@ -456,7 +511,7 @@ async function LocationsReportContent({
 
         <StatCard
           title="Total Jumlah Barang"
-          value={totalPlacedQuantity._sum.quantity ?? 0}
+          value={totalPlacedQuantity}
           icon={FileText}
           color="amber"
         />
@@ -579,13 +634,13 @@ async function LocationsReportContent({
 
             <p className="mt-1 text-sm text-slate-500">
               Menampilkan {rooms.length} dari{" "}
-              {totalRecords.toLocaleString("id-ID")} ruangan.
+              {formatNumber(totalRecords)} ruangan.
             </p>
           </div>
 
           <div className="flex items-center gap-2 text-sm text-slate-500">
             <MapPin size={16} />
-            Berdasarkan penempatan aktif
+            Berdasarkan stok aktual per ruangan
           </div>
         </div>
 
@@ -608,22 +663,54 @@ async function LocationsReportContent({
           <>
             <div className="divide-y divide-slate-200">
               {rooms.map((room) => {
-                const placedAssets = room.placements.map(
-                  (placement) => placement.asset
+                const stockLocations = room.stockLocations.filter(
+                  (location) =>
+                    location.availableQuantity +
+                      location.borrowedQuantity +
+                      location.damagedQuantity +
+                      location.maintenanceQuantity +
+                      location.disposedQuantity >
+                    0
                 );
 
-                const totalQuantity = placedAssets.reduce(
-                  (sum, asset) => sum + asset.quantity,
+                const totalQuantity = stockLocations.reduce(
+                  (sum, location) =>
+                    sum +
+                    location.availableQuantity +
+                    location.borrowedQuantity +
+                    location.damagedQuantity +
+                    location.maintenanceQuantity +
+                    location.disposedQuantity,
                   0
                 );
 
-                const totalAvailable = placedAssets.reduce(
-                  (sum, asset) => sum + asset.availableQuantity,
+                const totalAvailable = stockLocations.reduce(
+                  (sum, location) =>
+                    sum + location.availableQuantity,
                   0
                 );
 
-                const totalBorrowed = placedAssets.reduce(
-                  (sum, asset) => sum + asset.borrowedQuantity,
+                const totalBorrowed = stockLocations.reduce(
+                  (sum, location) =>
+                    sum + location.borrowedQuantity,
+                  0
+                );
+
+                const totalDamaged = stockLocations.reduce(
+                  (sum, location) =>
+                    sum + location.damagedQuantity,
+                  0
+                );
+
+                const totalMaintenance = stockLocations.reduce(
+                  (sum, location) =>
+                    sum + location.maintenanceQuantity,
+                  0
+                );
+
+                const totalDisposed = stockLocations.reduce(
+                  (sum, location) =>
+                    sum + location.disposedQuantity,
                   0
                 );
 
@@ -673,7 +760,7 @@ async function LocationsReportContent({
                       <div className="grid grid-cols-3 gap-3 sm:min-w-[360px]">
                         <MiniStat
                           title="Jenis Aset"
-                          value={placedAssets.length}
+                          value={stockLocations.length}
                         />
 
                         <MiniStat
@@ -688,6 +775,33 @@ async function LocationsReportContent({
                       </div>
                     </div>
 
+                    {/* RINGKASAN STATUS STOK */}
+                    <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      <StockSummary
+                        title="Dipinjam"
+                        value={totalBorrowed}
+                        color="amber"
+                      />
+
+                      <StockSummary
+                        title="Rusak"
+                        value={totalDamaged}
+                        color="red"
+                      />
+
+                      <StockSummary
+                        title="Pemeliharaan"
+                        value={totalMaintenance}
+                        color="orange"
+                      />
+
+                      <StockSummary
+                        title="Dihapuskan"
+                        value={totalDisposed}
+                        color="slate"
+                      />
+                    </div>
+
                     {/* DAFTAR ASET */}
                     <div className="mt-5">
                       <div className="mb-3 flex items-center justify-between">
@@ -697,20 +811,19 @@ async function LocationsReportContent({
                         </h4>
 
                         <span className="text-xs text-slate-500">
-                          {placedAssets.length} jenis
+                          {stockLocations.length} jenis
                         </span>
                       </div>
 
-                      {placedAssets.length === 0 ? (
+                      {stockLocations.length === 0 ? (
                         <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center">
                           <p className="text-sm text-slate-500">
-                            Belum ada aset dengan penempatan aktif
-                            di ruangan ini.
+                            Belum ada stok aset di ruangan ini.
                           </p>
                         </div>
                       ) : (
                         <div className="overflow-x-auto rounded-lg border border-slate-200">
-                          <table className="w-full min-w-[700px] text-left text-sm">
+                          <table className="w-full min-w-[1050px] text-left text-sm">
                             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-600">
                               <tr>
                                 <th className="px-4 py-3 font-semibold">
@@ -719,81 +832,92 @@ async function LocationsReportContent({
                                 <th className="px-4 py-3 font-semibold">
                                   Nama Barang
                                 </th>
-                                <th className="px-4 py-3 font-semibold">
+                                <th className="px-4 py-3 text-center font-semibold">
                                   Total
                                 </th>
-                                <th className="px-4 py-3 font-semibold">
+                                <th className="px-4 py-3 text-center font-semibold">
                                   Tersedia
                                 </th>
-                                <th className="px-4 py-3 font-semibold">
+                                <th className="px-4 py-3 text-center font-semibold">
                                   Dipinjam
                                 </th>
-                                <th className="px-4 py-3 font-semibold">
-                                  Status
+                                <th className="px-4 py-3 text-center font-semibold">
+                                  Rusak
+                                </th>
+                                <th className="px-4 py-3 text-center font-semibold">
+                                  Pemeliharaan
+                                </th>
+                                <th className="px-4 py-3 text-center font-semibold">
+                                  Dihapuskan
                                 </th>
                               </tr>
                             </thead>
 
                             <tbody className="divide-y divide-slate-100">
-                              {placedAssets.map((asset) => (
-                                <tr
-                                  key={asset.id}
-                                  className="hover:bg-slate-50"
-                                >
-                                  <td className="px-4 py-3">
-                                    <span className="font-medium text-slate-700">
-                                      {asset.assetCode}
-                                    </span>
-                                  </td>
+                              {stockLocations.map((location) => {
+                                const assetTotal =
+                                  location.availableQuantity +
+                                  location.borrowedQuantity +
+                                  location.damagedQuantity +
+                                  location.maintenanceQuantity +
+                                  location.disposedQuantity;
 
-                                  <td className="px-4 py-3">
-                                    <Link
-                                      href={`/dashboard/assets/${asset.id}`}
-                                      className="font-medium text-blue-700 hover:text-blue-900 hover:underline"
-                                    >
-                                      {asset.name}
-                                    </Link>
-                                  </td>
+                                return (
+                                  <tr
+                                    key={location.id}
+                                    className="hover:bg-slate-50"
+                                  >
+                                    <td className="px-4 py-3">
+                                      <span className="font-medium text-slate-700">
+                                        {location.asset.assetCode}
+                                      </span>
+                                    </td>
 
-                                  <td className="px-4 py-3 font-semibold text-slate-900">
-                                    {asset.quantity.toLocaleString("id-ID")}
-                                  </td>
+                                    <td className="px-4 py-3">
+                                      <Link
+                                        href={`/dashboard/assets/${location.asset.id}`}
+                                        className="font-medium text-blue-700 hover:text-blue-900 hover:underline"
+                                      >
+                                        {location.asset.name}
+                                      </Link>
+                                    </td>
 
-                                  <td className="px-4 py-3 text-emerald-700">
-                                    {asset.availableQuantity.toLocaleString(
-                                      "id-ID"
-                                    )}
-                                  </td>
+                                    <td className="px-4 py-3 text-center font-semibold text-slate-900">
+                                      {formatNumber(assetTotal)}
+                                    </td>
 
-                                  <td className="px-4 py-3 text-amber-700">
-                                    {asset.borrowedQuantity.toLocaleString(
-                                      "id-ID"
-                                    )}
-                                  </td>
+                                    <td className="px-4 py-3 text-center text-emerald-700">
+                                      {formatNumber(
+                                        location.availableQuantity
+                                      )}
+                                    </td>
 
-                                  <td className="px-4 py-3">
-                                    <span
-                                      className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                                        asset.status === "AVAILABLE"
-                                          ? "bg-emerald-100 text-emerald-800"
-                                          : asset.status === "BORROWED"
-                                            ? "bg-amber-100 text-amber-800"
-                                            : asset.status === "MAINTENANCE"
-                                              ? "bg-orange-100 text-orange-800"
-                                              : "bg-slate-100 text-slate-700"
-                                      }`}
-                                    >
-                                      {asset.status === "AVAILABLE"
-                                        ? "Tersedia"
-                                        : asset.status === "BORROWED"
-                                          ? "Dipinjam"
-                                          : asset.status === "MAINTENANCE"
-                                            ? "Pemeliharaan"
-                                            : "Dihapus"}
-                                    </span>
-                                  </td>
-                                </tr>
-                              ))}
+                                    <td className="px-4 py-3 text-center text-amber-700">
+                                      {formatNumber(
+                                        location.borrowedQuantity
+                                      )}
+                                    </td>
+
+                                    <td className="px-4 py-3 text-center text-red-700">
+                                      {formatNumber(
+                                        location.damagedQuantity
+                                      )}
+                                    </td>
+
+                                    <td className="px-4 py-3 text-center text-orange-700">
+                                      {formatNumber(
+                                        location.maintenanceQuantity
+                                      )}
+                                    </td>
+
+                                    <td className="px-4 py-3 text-center text-slate-600">
+                                      {formatNumber(
+                                        location.disposedQuantity
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
@@ -802,10 +926,10 @@ async function LocationsReportContent({
 
                     {totalBorrowed > 0 && (
                       <p className="mt-3 text-xs text-slate-500">
-                        Total barang yang sedang dipinjam dari aset
-                        di ruangan ini:{" "}
+                        Total barang yang sedang dipinjam dari
+                        ruangan ini:{" "}
                         <span className="font-semibold text-amber-700">
-                          {totalBorrowed.toLocaleString("id-ID")} unit
+                          {formatNumber(totalBorrowed)} unit
                         </span>
                       </p>
                     )}
@@ -835,7 +959,9 @@ async function LocationsReportContent({
                 </Link>
 
                 <Link
-                  href={getPageUrl(Math.min(totalPages, safePage + 1))}
+                  href={getPageUrl(
+                    Math.min(totalPages, safePage + 1)
+                  )}
                   aria-disabled={safePage >= totalPages}
                   className={`inline-flex items-center gap-1 rounded-lg border px-3 py-2 text-sm font-medium ${
                     safePage >= totalPages
@@ -853,10 +979,11 @@ async function LocationsReportContent({
       </div>
 
       <p className="text-xs text-slate-500">
-        Catatan: Lokasi aset ditentukan berdasarkan penempatan aktif.
-        Aset tanpa penempatan aktif tidak masuk dalam daftar lokasi.
-        Statistik lokasi menghitung ruangan aktif dan aset yang
-        ditempatkan pada ruangan aktif sesuai unit pengelolaan.
+        Catatan: Jumlah dan kondisi stok dihitung berdasarkan
+        AssetStockLocation pada setiap ruangan. Aset tanpa stok
+        pada ruangan tersebut tidak dimasukkan dalam daftar.
+        Export mencakup seluruh data sesuai filter, bukan hanya
+        data pada halaman pagination yang sedang dibuka.
       </p>
     </div>
   );
@@ -897,7 +1024,7 @@ function StatCard({
       </div>
 
       <p className="mt-3 text-2xl font-bold text-slate-900">
-        {value.toLocaleString("id-ID")}
+        {formatNumber(value)}
       </p>
     </div>
   );
@@ -919,7 +1046,37 @@ function MiniStat({
       <p className="text-xs text-slate-500">{title}</p>
 
       <p className="mt-1 text-lg font-bold text-slate-900">
-        {value.toLocaleString("id-ID")}
+        {formatNumber(value)}
+      </p>
+    </div>
+  );
+}
+
+// ==========================================
+// KOMPONEN RINGKASAN STOK
+// ==========================================
+
+function StockSummary({
+  title,
+  value,
+  color,
+}: {
+  title: string;
+  value: number;
+  color: "amber" | "red" | "orange" | "slate";
+}) {
+  const styles = {
+    amber: "border-amber-200 bg-amber-50 text-amber-800",
+    red: "border-red-200 bg-red-50 text-red-800",
+    orange: "border-orange-200 bg-orange-50 text-orange-800",
+    slate: "border-slate-200 bg-slate-50 text-slate-700",
+  };
+
+  return (
+    <div className={`rounded-lg border px-3 py-2 ${styles[color]}`}>
+      <p className="text-xs opacity-80">{title}</p>
+      <p className="mt-1 text-base font-bold">
+        {formatNumber(value)}
       </p>
     </div>
   );

@@ -2,6 +2,8 @@
 import { connection } from "next/server";
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 
 import { prisma } from "@/src/lib/prisma";
 import {
@@ -9,6 +11,24 @@ import {
   getAssetScopeWhere,
   getManagedUnit,
 } from "@/src/lib/asset-access";
+
+// ==========================================
+// TYPES
+// ==========================================
+
+type SchoolLogo = {
+  buffer: Buffer;
+  extension: "png" | "jpeg";
+};
+
+type SchoolIdentity = {
+  schoolName: string;
+  npsn: string | null;
+  address: string | null;
+  phone: string | null;
+  email: string | null;
+  logo: SchoolLogo | null;
+};
 
 // ==========================================
 // HELPERS
@@ -62,6 +82,94 @@ function getUnitLabel(unit: string | null) {
     default:
       return "Seluruh Unit";
   }
+}
+
+// ==========================================
+// IDENTITAS SEKOLAH
+// ==========================================
+
+async function getSchoolIdentity(): Promise<SchoolIdentity> {
+  const setting = await prisma.schoolSetting.findFirst();
+
+  if (!setting) {
+    return {
+      schoolName: "Nama Sekolah belum diatur",
+      npsn: null,
+      address: null,
+      phone: null,
+      email: null,
+      logo: null,
+    };
+  }
+
+  let logo: SchoolLogo | null = null;
+
+  if (setting.logoUrl?.startsWith("/uploads/school/")) {
+    try {
+      const filename = path.basename(setting.logoUrl);
+
+      const filePath = path.join(
+        process.cwd(),
+        "public",
+        "uploads",
+        "school",
+        filename
+      );
+
+      const buffer = await readFile(filePath);
+
+      const isPng =
+        buffer.length >= 8 &&
+        buffer.subarray(0, 8).equals(
+          Buffer.from([
+            0x89, 0x50, 0x4e, 0x47,
+            0x0d, 0x0a, 0x1a, 0x0a,
+          ])
+        );
+
+      const isJpeg =
+        buffer.length >= 3 &&
+        buffer[0] === 0xff &&
+        buffer[1] === 0xd8 &&
+        buffer[2] === 0xff;
+
+      if (isPng) {
+        logo = {
+          buffer,
+          extension: "png",
+        };
+      } else if (isJpeg) {
+        logo = {
+          buffer,
+          extension: "jpeg",
+        };
+      }
+    } catch (error) {
+      console.error("Gagal membaca logo sekolah:", error);
+    }
+  }
+
+  return {
+    schoolName: setting.schoolName || "Nama Sekolah belum diatur",
+    npsn: setting.npsn,
+    address: setting.address,
+    phone: setting.phone,
+    email: setting.email,
+    logo,
+  };
+}
+
+function getSchoolContact(school: SchoolIdentity) {
+  return [
+    school.phone ? `Telp. ${school.phone}` : null,
+    school.email,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+}
+
+function getSchoolAddress(school: SchoolIdentity) {
+  return school.address?.trim() || "Alamat belum diatur";
 }
 
 // ==========================================
@@ -322,6 +430,18 @@ export async function GET(request: Request) {
 
     const unitLabel = getUnitLabel(managedUnit);
 
+    // Ambil identitas sekolah untuk kedua format export.
+    const school = await getSchoolIdentity();
+
+    const periodLabel = `Periode: ${from || "Semua tanggal"} sampai ${
+      to || "Semua tanggal"
+    }`;
+
+    const summaryLabel =
+      `Total transaksi: ${disposals.length} | ` +
+      `Jenis aset: ${rows.length} | ` +
+      `Jumlah unit dihapus: ${formatNumber(totalQuantity)}`;
+
     // ========================================
     // EXPORT EXCEL
     // ========================================
@@ -334,17 +454,14 @@ export async function GET(request: Request) {
       workbook.title = "Laporan Penghapusan Aset";
       workbook.created = new Date();
 
-      const worksheet = workbook.addWorksheet(
-        "Penghapusan Aset",
-        {
-          views: [
-            {
-              state: "frozen",
-              ySplit: 5,
-            },
-          ],
-        }
-      );
+      const worksheet = workbook.addWorksheet("Penghapusan Aset", {
+        views: [
+          {
+            state: "frozen",
+            ySplit: 10,
+          },
+        ],
+      });
 
       worksheet.columns = [
         { key: "no", width: 7 },
@@ -361,56 +478,152 @@ export async function GET(request: Request) {
         { key: "conditionNotes", width: 35 },
       ];
 
-      worksheet.mergeCells("A1:L1");
+      // ======================================
+      // HEADER IDENTITAS SEKOLAH
+      // ======================================
 
-      worksheet.getCell("A1").value =
-        "LAPORAN PENGHAPUSAN ASET";
+      worksheet.mergeCells("A1:B5");
+      worksheet.mergeCells("C1:L1");
+      worksheet.mergeCells("C2:L2");
+      worksheet.mergeCells("C3:L3");
+      worksheet.mergeCells("C4:L4");
+      worksheet.mergeCells("C5:L5");
 
-      worksheet.getCell("A1").font = {
+      const schoolNameCell = worksheet.getCell("C1");
+      schoolNameCell.value = school.schoolName;
+      schoolNameCell.font = {
         bold: true,
         size: 16,
-        color: { argb: "FFFFFFFF" },
+        color: { argb: "FF0F172A" },
       };
-
-      worksheet.getCell("A1").alignment = {
+      schoolNameCell.alignment = {
         horizontal: "center",
         vertical: "middle",
       };
 
-      worksheet.getCell("A1").fill = {
+      const npsnCell = worksheet.getCell("C2");
+      npsnCell.value = school.npsn ? `NPSN: ${school.npsn}` : "";
+      npsnCell.font = {
+        size: 10,
+        color: { argb: "FF475569" },
+      };
+      npsnCell.alignment = {
+        horizontal: "center",
+        vertical: "middle",
+      };
+
+      const addressCell = worksheet.getCell("C3");
+      addressCell.value = getSchoolAddress(school);
+      addressCell.font = {
+        size: 9,
+        color: { argb: "FF475569" },
+      };
+      addressCell.alignment = {
+        horizontal: "center",
+        vertical: "middle",
+        wrapText: true,
+      };
+
+      const contactCell = worksheet.getCell("C4");
+      contactCell.value = getSchoolContact(school);
+      contactCell.font = {
+        size: 9,
+        color: { argb: "FF475569" },
+      };
+      contactCell.alignment = {
+        horizontal: "center",
+        vertical: "middle",
+      };
+
+      worksheet.getCell("C5").value = "SISTEM INFORMASI SARANA DAN PRASARANA";
+      worksheet.getCell("C5").font = {
+        size: 8,
+        italic: true,
+        color: { argb: "FF64748B" },
+      };
+      worksheet.getCell("C5").alignment = {
+        horizontal: "center",
+        vertical: "middle",
+      };
+
+      for (let row = 1; row <= 5; row++) {
+        worksheet.getRow(row).height = row === 3 ? 24 : 20;
+      }
+
+      // Logo sekolah.
+      if (school.logo) {
+        const imageId = workbook.addImage({
+          buffer: school.logo.buffer as never,
+          extension: school.logo.extension,
+        });
+
+        worksheet.addImage(imageId, "A1:B5");
+      }
+
+      // Garis pemisah identitas sekolah.
+      for (let col = 1; col <= 12; col++) {
+        worksheet.getCell(6, col).border = {
+          top: {
+            style: "medium",
+            color: { argb: "FF1E40AF" },
+          },
+        };
+      }
+
+      // ======================================
+      // JUDUL LAPORAN
+      // ======================================
+
+      worksheet.mergeCells("A7:L7");
+
+      worksheet.getCell("A7").value =
+        "LAPORAN PENGHAPUSAN ASET";
+
+      worksheet.getCell("A7").font = {
+        bold: true,
+        size: 15,
+        color: { argb: "FFFFFFFF" },
+      };
+
+      worksheet.getCell("A7").alignment = {
+        horizontal: "center",
+        vertical: "middle",
+      };
+
+      worksheet.getCell("A7").fill = {
         type: "pattern",
         pattern: "solid",
         fgColor: { argb: "FF1E40AF" },
       };
 
-      worksheet.getRow(1).height = 32;
+      worksheet.getRow(7).height = 30;
 
-      worksheet.mergeCells("A2:L2");
-      worksheet.getCell("A2").value = `Unit Pengelolaan: ${unitLabel}`;
-      worksheet.getCell("A2").font = {
+      worksheet.mergeCells("A8:L8");
+      worksheet.getCell("A8").value =
+        `Unit Pengelolaan: ${unitLabel}`;
+      worksheet.getCell("A8").font = {
         bold: true,
-        size: 11,
+        size: 10,
       };
 
-      worksheet.mergeCells("A3:L3");
-      worksheet.getCell("A3").value =
-        `Periode: ${from || "Semua tanggal"} sampai ${to || "Semua tanggal"}`;
-
-      worksheet.getCell("A3").font = {
-        size: 10,
+      worksheet.mergeCells("A9:L9");
+      worksheet.getCell("A9").value =
+        `${periodLabel} | ${summaryLabel}`;
+      worksheet.getCell("A9").font = {
+        size: 9,
         color: { argb: "FF475569" },
       };
-
-      worksheet.mergeCells("A4:L4");
-      worksheet.getCell("A4").value =
-        `Total transaksi: ${disposals.length} | Jenis aset: ${rows.length} | Jumlah unit dihapus: ${formatNumber(totalQuantity)}`;
-
-      worksheet.getCell("A4").font = {
-        bold: true,
-        size: 10,
+      worksheet.getCell("A9").alignment = {
+        vertical: "middle",
+        wrapText: true,
       };
+      worksheet.getRow(9).height = 25;
 
-      const headerRow = worksheet.getRow(5);
+      // ======================================
+      // HEADER TABEL
+      // ======================================
+
+      const headerRow = worksheet.getRow(10);
 
       headerRow.values = [
         "No.",
@@ -455,6 +668,10 @@ export async function GET(request: Request) {
           right: { style: "thin", color: { argb: "FFD1D5DB" } },
         };
       });
+
+      // ======================================
+      // ISI TABEL
+      // ======================================
 
       rows.forEach((row, index) => {
         const excelRow = worksheet.addRow([
@@ -515,8 +732,8 @@ export async function GET(request: Request) {
       });
 
       worksheet.autoFilter = {
-        from: "A5",
-        to: "L5",
+        from: "A10",
+        to: "L10",
       };
 
       const buffer = await workbook.xlsx.writeBuffer();
@@ -542,7 +759,7 @@ export async function GET(request: Request) {
         size: "A4",
         layout: "landscape",
         margins: {
-          top: 35,
+          top: 25,
           bottom: 40,
           left: 25,
           right: 25,
@@ -598,6 +815,162 @@ export async function GET(request: Request) {
         column.width *= scale;
       });
 
+      // ======================================
+      // HEADER PDF
+      // ======================================
+
+      function drawDocumentHeader() {
+        const headerTop = 25;
+
+        // Logo sekolah.
+        if (school.logo) {
+          try {
+            doc.image(
+              school.logo.buffer,
+              left,
+              headerTop,
+              {
+                fit: [55, 55],
+                align: "center",
+                valign: "center",
+              }
+            );
+          } catch (error) {
+            console.error("Gagal menampilkan logo PDF:", error);
+          }
+        }
+
+        // Identitas sekolah.
+        const identityX = left + 65;
+        const identityWidth = usableWidth - 65;
+
+        doc.font("Helvetica-Bold");
+        doc.fontSize(16);
+        doc.fillColor("#0F172A");
+        doc.text(school.schoolName, identityX, headerTop + 2, {
+          width: identityWidth,
+          align: "center",
+          lineBreak: false,
+          ellipsis: true,
+        });
+
+        doc.font("Helvetica");
+        doc.fontSize(8);
+        doc.fillColor("#475569");
+
+        if (school.npsn) {
+          doc.text(
+            `NPSN: ${school.npsn}`,
+            identityX,
+            headerTop + 22,
+            {
+              width: identityWidth,
+              align: "center",
+              lineBreak: false,
+            }
+          );
+        }
+
+        doc.text(
+          getSchoolAddress(school),
+          identityX,
+          headerTop + 34,
+          {
+            width: identityWidth,
+            align: "center",
+            lineBreak: false,
+            ellipsis: true,
+          }
+        );
+
+        const contact = getSchoolContact(school);
+
+        if (contact) {
+          doc.text(
+            contact,
+            identityX,
+            headerTop + 46,
+            {
+              width: identityWidth,
+              align: "center",
+              lineBreak: false,
+              ellipsis: true,
+            }
+          );
+        }
+
+        // Garis pemisah.
+        doc.save();
+        doc.strokeColor("#1E40AF");
+        doc.lineWidth(1.2);
+        doc.moveTo(left, headerTop + 65);
+        doc.lineTo(right, headerTop + 65);
+        doc.stroke();
+        doc.restore();
+
+        // Judul laporan.
+        doc.font("Helvetica-Bold");
+        doc.fontSize(14);
+        doc.fillColor("#0F172A");
+        doc.text(
+          "LAPORAN PENGHAPUSAN ASET",
+          left,
+          headerTop + 73,
+          {
+            width: usableWidth,
+            align: "center",
+            lineBreak: false,
+          }
+        );
+
+        doc.font("Helvetica");
+        doc.fontSize(8);
+        doc.fillColor("#475569");
+
+        doc.text(
+          `SIMSARPRAS | Unit Pengelolaan: ${unitLabel}`,
+          left,
+          headerTop + 94,
+          {
+            width: usableWidth,
+            align: "center",
+            lineBreak: false,
+          }
+        );
+
+        doc.text(
+          periodLabel,
+          left,
+          headerTop + 106,
+          {
+            width: usableWidth,
+            align: "center",
+            lineBreak: false,
+          }
+        );
+
+        doc.font("Helvetica-Bold");
+        doc.fontSize(8);
+        doc.fillColor("#111827");
+
+        doc.text(
+          summaryLabel,
+          left,
+          headerTop + 121,
+          {
+            width: usableWidth,
+            align: "center",
+            lineBreak: false,
+          }
+        );
+
+        doc.y = headerTop + 145;
+      }
+
+      // ======================================
+      // HEADER TABEL PDF
+      // ======================================
+
       function drawTableHeader() {
         const y = doc.y;
         let x = left;
@@ -630,6 +1003,10 @@ export async function GET(request: Request) {
         doc.y = y + 25;
       }
 
+      // ======================================
+      // BARIS PDF
+      // ======================================
+
       function drawRow(values: string[]) {
         const fontSize = 6.5;
         const padding = 4;
@@ -651,6 +1028,8 @@ export async function GET(request: Request) {
 
         if (doc.y + rowHeight > pageHeight - 45) {
           doc.addPage();
+
+          drawDocumentHeader();
           drawTableHeader();
         }
 
@@ -686,48 +1065,11 @@ export async function GET(request: Request) {
         doc.y = y + rowHeight;
       }
 
-      // JUDUL
+      // ======================================
+      // MULAI DOKUMEN
+      // ======================================
 
-      doc.font("Helvetica-Bold");
-      doc.fontSize(17);
-      doc.fillColor("#0F172A");
-      doc.text("LAPORAN PENGHAPUSAN ASET", {
-        align: "center",
-      });
-
-      doc.moveDown(0.4);
-
-      doc.font("Helvetica");
-      doc.fontSize(9);
-      doc.fillColor("#475569");
-      doc.text(`SIMSARPRAS | Unit Pengelolaan: ${unitLabel}`, {
-        align: "center",
-      });
-
-      doc.text(
-        `Periode: ${from || "Semua tanggal"} sampai ${to || "Semua tanggal"}`,
-        {
-          align: "center",
-        }
-      );
-
-      doc.moveDown(0.4);
-
-      doc.font("Helvetica-Bold");
-      doc.fontSize(8);
-      doc.fillColor("#111827");
-
-      doc.text(
-        `Total transaksi: ${disposals.length} | Jenis aset: ${rows.length} | Jumlah unit dihapus: ${formatNumber(totalQuantity)}`,
-        {
-          align: "center",
-        }
-      );
-
-      doc.moveDown(1);
-
-      // TABEL
-
+      drawDocumentHeader();
       drawTableHeader();
 
       rows.forEach((row, index) => {
@@ -755,7 +1097,9 @@ export async function GET(request: Request) {
         });
       }
 
+      // ======================================
       // FOOTER SETIAP HALAMAN
+      // ======================================
 
       const range = doc.bufferedPageRange();
 
@@ -772,7 +1116,9 @@ export async function GET(request: Request) {
         doc.fillColor("#64748B");
 
         doc.text(
-          `SIMSARPRAS - Laporan Penghapusan Aset | Halaman ${pageIndex + 1} dari ${range.count}`,
+          `SIMSARPRAS - Laporan Penghapusan Aset | Halaman ${
+            pageIndex + 1
+          } dari ${range.count}`,
           25,
           pageHeight - 25,
           {

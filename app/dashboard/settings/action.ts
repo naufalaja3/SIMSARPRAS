@@ -512,3 +512,17 @@ export async function updateSchoolSettings(formData: FormData) {
 
   redirect("/dashboard/settings?success=school");
 }
+// ==========================================
+// GET SCHOOL LOGO
+// DIGUNAKAN PADA HALAMAN LOGIN
+// ==========================================
+
+export async function getSchoolLogoUrl(): Promise<string | null> {
+  const setting = await prisma.schoolSetting.findFirst({
+    select: {
+      logoUrl: true,
+    },
+  });
+
+  return setting?.logoUrl ?? null;
+}

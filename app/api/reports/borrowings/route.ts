@@ -1,4 +1,6 @@
 
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { connection } from "next/server";
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
@@ -67,6 +69,103 @@ function parseDate(value: string | null, endOfDay = false) {
 }
 
 // ==========================================
+// IDENTITAS SEKOLAH
+// ==========================================
+
+type SchoolLogo = {
+  buffer: Buffer;
+  filePath: string;
+  extension: "png" | "jpeg";
+};
+
+type SchoolIdentity = {
+  name: string;
+  details: string;
+  contact: string;
+  logo: SchoolLogo | null;
+};
+
+async function getSchoolLogo(
+  logoUrl: string | null | undefined,
+): Promise<SchoolLogo | null> {
+  if (!logoUrl || !logoUrl.startsWith("/uploads/school/")) {
+    return null;
+  }
+
+  const filename = path.basename(logoUrl);
+  const extension = path.extname(filename).toLowerCase();
+
+  if (![".png", ".jpg", ".jpeg"].includes(extension)) {
+    return null;
+  }
+
+  try {
+    const filePath = path.join(
+      process.cwd(),
+      "public",
+      "uploads",
+      "school",
+      filename,
+    );
+
+    const buffer = await readFile(filePath);
+
+    return {
+      buffer,
+      filePath,
+      extension: extension === ".png" ? "png" : "jpeg",
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function getSchoolIdentity(): Promise<SchoolIdentity> {
+  const setting = await prisma.schoolSetting.findFirst({
+    select: {
+      schoolName: true,
+      npsn: true,
+      academicYear: true,
+      address: true,
+      phone: true,
+      email: true,
+      logoUrl: true,
+    },
+  });
+
+  const schoolName =
+    setting?.schoolName?.trim() || "Nama Sekolah";
+
+  const schoolDetails = [
+    setting?.npsn?.trim()
+      ? `NPSN: ${setting.npsn.trim()}`
+      : "",
+    setting?.academicYear?.trim()
+      ? `Tahun Ajaran: ${setting.academicYear.trim()}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" | ");
+
+  const schoolContact = [
+    setting?.address?.trim() || "",
+    setting?.phone?.trim()
+      ? `Telp. ${setting.phone.trim()}`
+      : "",
+    setting?.email?.trim() || "",
+  ]
+    .filter(Boolean)
+    .join(" | ");
+
+  return {
+    name: schoolName,
+    details: schoolDetails,
+    contact: schoolContact,
+    logo: await getSchoolLogo(setting?.logoUrl),
+  };
+}
+
+// ==========================================
 // PEMBATASAN AKSES PEMINJAMAN
 // ==========================================
 
@@ -103,7 +202,11 @@ type PdfColumn = {
   align?: "left" | "center";
 };
 
-async function generatePdf(rows: string[][]) {
+async function generatePdf(
+  rows: string[][],
+  school: SchoolIdentity,
+  exportedAt: Date,
+) {
   const doc = new PDFDocument({
     size: "A4",
     layout: "landscape",
@@ -139,67 +242,199 @@ async function generatePdf(rows: string[][]) {
 
   const tableWidth = columns.reduce(
     (total, column) => total + column.width,
-    0
+    0,
   );
 
   const startX = (doc.page.width - tableWidth) / 2;
   const rowHeight = 38;
+  const bottomLimit = 545;
 
-  function drawHeader(y: number) {
+  let y = 0;
+
+  // ==========================================
+  // HEADER IDENTITAS SEKOLAH PDF
+  // ==========================================
+
+  function drawDocumentHeader() {
+    const headerTop = 25;
+
+    // Logo sekolah
+    if (school.logo) {
+      try {
+        doc.image(
+          school.logo.buffer,
+          35,
+          27,
+          {
+            fit: [70, 70],
+            align: "center",
+            valign: "center",
+          },
+        );
+      } catch {
+        // Tetap lanjutkan ekspor tanpa logo.
+      }
+    }
+
+    const textX = 105;
+    const textWidth = doc.page.width - 210;
+
+    // Nama sekolah
+    doc
+      .fillColor("#111827")
+      .font("Helvetica-Bold")
+      .fontSize(17)
+      .text(
+        school.name,
+        textX,
+        headerTop + 7,
+        {
+          width: textWidth,
+          align: "center",
+          height: 23,
+          ellipsis: true,
+        },
+      );
+
+    // NPSN dan tahun ajaran
+    if (school.details) {
+      doc
+        .fillColor("#475569")
+        .font("Helvetica")
+        .fontSize(8.5)
+        .text(
+          school.details,
+          textX,
+          headerTop + 34,
+          {
+            width: textWidth,
+            align: "center",
+            height: 13,
+            ellipsis: true,
+          },
+        );
+    }
+
+    // Alamat dan kontak
+    if (school.contact) {
+      doc
+        .fillColor("#475569")
+        .font("Helvetica")
+        .fontSize(7.5)
+        .text(
+          school.contact,
+          textX,
+          headerTop + 51,
+          {
+            width: textWidth,
+            align: "center",
+            height: 15,
+            ellipsis: true,
+          },
+        );
+    }
+
+    // Garis pemisah
+    doc
+      .moveTo(30, headerTop + 82)
+      .lineTo(doc.page.width - 30, headerTop + 82)
+      .lineWidth(1)
+      .strokeColor("#CBD5E1")
+      .stroke();
+
+    // Judul laporan
+    doc
+      .fillColor("#1D4ED8")
+      .font("Helvetica-Bold")
+      .fontSize(11.5)
+      .text(
+        "LAPORAN PEMINJAMAN DAN PENGEMBALIAN",
+        30,
+        headerTop + 92,
+        {
+          width: doc.page.width - 60,
+          align: "center",
+          height: 17,
+        },
+      );
+
+    // Tanggal ekspor
+    doc
+      .fillColor("#64748B")
+      .font("Helvetica")
+      .fontSize(8)
+      .text(
+        `Tanggal ekspor: ${formatDate(exportedAt)}`,
+        30,
+        headerTop + 113,
+        {
+          width: doc.page.width - 60,
+          align: "center",
+          height: 12,
+        },
+      );
+
+    return headerTop + 145;
+  }
+
+  // ==========================================
+  // HEADER TABEL PDF
+  // ==========================================
+
+  function drawTableHeader() {
     let x = startX;
 
-    doc.rect(startX, y, tableWidth, 28).fill("#1d4ed8");
+    doc
+      .rect(startX, y, tableWidth, 28)
+      .fill("#1D4ED8");
 
     columns.forEach((column) => {
       doc
-        .fillColor("#ffffff")
+        .fillColor("#FFFFFF")
         .font("Helvetica-Bold")
         .fontSize(7)
-        .text(column.label, x + 4, y + 9, {
-          width: column.width - 8,
-          align: column.align ?? "left",
-          lineBreak: false,
-        });
+        .text(
+          column.label,
+          x + 4,
+          y + 9,
+          {
+            width: column.width - 8,
+            align: column.align ?? "left",
+            lineBreak: false,
+          },
+        );
 
       x += column.width;
     });
 
-    return y + 28;
+    y += 28;
   }
 
-  // Judul laporan
-  doc
-    .fillColor("#111827")
-    .font("Helvetica-Bold")
-    .fontSize(16)
-    .text("LAPORAN PEMINJAMAN DAN PENGEMBALIAN", {
-      align: "center",
-    });
+  // ==========================================
+  // BARIS DATA PDF
+  // ==========================================
 
-  doc.moveDown(0.5);
+  function drawTableRow(row: string[], index: number) {
+    if (y + rowHeight > bottomLimit) {
+      doc.addPage({
+        size: "A4",
+        layout: "landscape",
+        margins: {
+          top: 35,
+          bottom: 35,
+          left: 30,
+          right: 30,
+        },
+      });
 
-  doc
-    .font("Helvetica")
-    .fontSize(9)
-    .fillColor("#475569")
-    .text(`Tanggal ekspor: ${formatDate(new Date())}`, {
-      align: "center",
-    });
-
-  doc.moveDown(1.5);
-
-  let y = drawHeader(doc.y);
-
-  rows.forEach((row, index) => {
-    if (y + rowHeight > doc.page.height - 35) {
-      doc.addPage();
-      y = drawHeader(35);
+      y = drawDocumentHeader();
+      drawTableHeader();
     }
 
     if (index % 2 === 0) {
       doc
         .rect(startX, y, tableWidth, rowHeight)
-        .fill("#f8fafc");
+        .fill("#F8FAFC");
     }
 
     let x = startX;
@@ -207,31 +442,52 @@ async function generatePdf(rows: string[][]) {
     row.forEach((value, columnIndex) => {
       const column = columns[columnIndex];
 
+      if (!column) return;
+
       doc
-        .fillColor("#1e293b")
+        .fillColor("#1E293B")
         .font("Helvetica")
         .fontSize(7)
-        .text(value || "-", x + 4, y + 8, {
-          width: column.width - 8,
-          height: rowHeight - 12,
-          align: column.align ?? "left",
-          ellipsis: true,
-        });
+        .text(
+          value || "-",
+          x + 4,
+          y + 8,
+          {
+            width: column.width - 8,
+            height: rowHeight - 12,
+            align: column.align ?? "left",
+            ellipsis: true,
+          },
+        );
 
       x += column.width;
     });
 
     doc
-      .strokeColor("#e2e8f0")
+      .strokeColor("#E2E8F0")
       .lineWidth(0.4)
       .moveTo(startX, y + rowHeight)
       .lineTo(startX + tableWidth, y + rowHeight)
       .stroke();
 
     y += rowHeight;
+  }
+
+  // ==========================================
+  // CETAK DOKUMEN
+  // ==========================================
+
+  y = drawDocumentHeader();
+  drawTableHeader();
+
+  rows.forEach((row, index) => {
+    drawTableRow(row, index);
   });
 
-  // Nomor halaman
+  // ==========================================
+  // FOOTER SETIAP HALAMAN
+  // ==========================================
+
   const pageRange = doc.bufferedPageRange();
 
   for (
@@ -244,15 +500,15 @@ async function generatePdf(rows: string[][]) {
     doc
       .font("Helvetica")
       .fontSize(8)
-      .fillColor("#64748b")
+      .fillColor("#64748B")
       .text(
-        `Halaman ${pageIndex + 1} dari ${pageRange.count}`,
-        30,
-        doc.page.height - 25,
+        `SIMSARPRAS | Halaman ${pageIndex + 1} dari ${pageRange.count}`,
+        25,
+        570,
         {
-          width: doc.page.width - 60,
-          align: "center",
-        }
+          width: 790,
+          align: "right",
+        },
       );
   }
 
@@ -286,7 +542,7 @@ export async function GET(request: Request) {
   const to = searchParams.get("to");
 
   const selectedStatus = BORROWING_STATUSES.includes(
-    statusParam as BorrowingStatus
+    statusParam as BorrowingStatus,
   )
     ? (statusParam as BorrowingStatus)
     : "";
@@ -348,6 +604,13 @@ export async function GET(request: Request) {
   };
 
   // ========================================
+  // IDENTITAS SEKOLAH
+  // ========================================
+
+  const school = await getSchoolIdentity();
+  const exportedAt = new Date();
+
+  // ========================================
   // AMBIL SELURUH DATA SESUAI FILTER
   // ========================================
 
@@ -384,18 +647,18 @@ export async function GET(request: Request) {
   const rows = borrowings.map((borrowing, index) => {
     const totalQuantity = borrowing.items.reduce(
       (sum, item) => sum + item.quantity,
-      0
+      0,
     );
 
     const returnedQuantity = borrowing.items.reduce(
       (sum, item) => sum + item.returnedQuantity,
-      0
+      0,
     );
 
     const itemNames = borrowing.items
       .map(
         (item) =>
-          `${item.asset.name} (${item.asset.assetCode})`
+          `${item.asset.name} (${item.asset.assetCode})`,
       )
       .join(", ");
 
@@ -421,35 +684,102 @@ export async function GET(request: Request) {
     const workbook = new ExcelJS.Workbook();
 
     workbook.creator = "SIMSARPRAS";
-    workbook.created = new Date();
+    workbook.subject = "Laporan Peminjaman";
+    workbook.title = "Laporan Peminjaman SIMSARPRAS";
+    workbook.created = exportedAt;
 
-    const worksheet = workbook.addWorksheet("Laporan Peminjaman");
+    const worksheet = workbook.addWorksheet(
+      "Laporan Peminjaman",
+    );
 
-    worksheet.mergeCells("A1:J1");
+    worksheet.columns = [
+      { width: 8 },
+      { width: 22 },
+      { width: 25 },
+      { width: 22 },
+      { width: 20 },
+      { width: 20 },
+      { width: 45 },
+      { width: 12 },
+      { width: 16 },
+      { width: 25 },
+    ];
 
-    worksheet.getCell("A1").value =
-      "LAPORAN PEMINJAMAN DAN PENGEMBALIAN";
+    // ========================================
+    // IDENTITAS SEKOLAH EXCEL
+    // ========================================
 
-    worksheet.getCell("A1").font = {
+    worksheet.mergeCells("A1:B4");
+    worksheet.mergeCells("C1:J1");
+    worksheet.mergeCells("C2:J2");
+    worksheet.mergeCells("C3:J3");
+    worksheet.mergeCells("C4:J4");
+
+    worksheet.getCell("C1").value = school.name;
+    worksheet.getCell("C1").font = {
       bold: true,
       size: 16,
-      color: { argb: "FF1E293B" },
+      color: { argb: "FF111827" },
     };
-
-    worksheet.getCell("A1").alignment = {
+    worksheet.getCell("C1").alignment = {
       horizontal: "center",
+      vertical: "middle",
     };
 
-    worksheet.mergeCells("A2:J2");
-
-    worksheet.getCell("A2").value =
-      `Tanggal ekspor: ${formatDate(new Date())}`;
-
-    worksheet.getCell("A2").alignment = {
+    worksheet.getCell("C2").value = school.details || " ";
+    worksheet.getCell("C2").font = {
+      size: 10,
+      color: { argb: "FF475569" },
+    };
+    worksheet.getCell("C2").alignment = {
       horizontal: "center",
+      vertical: "middle",
     };
 
-    worksheet.addRow([]);
+    worksheet.getCell("C3").value = school.contact || " ";
+    worksheet.getCell("C3").font = {
+      size: 9,
+      color: { argb: "FF475569" },
+    };
+    worksheet.getCell("C3").alignment = {
+      horizontal: "center",
+      vertical: "middle",
+      wrapText: true,
+    };
+
+    worksheet.getCell("C4").value =
+      "LAPORAN PEMINJAMAN DAN PENGEMBALIAN";
+
+    worksheet.getCell("C4").font = {
+      bold: true,
+      size: 12,
+      color: { argb: "FF1D4ED8" },
+    };
+
+    worksheet.getCell("C4").alignment = {
+      horizontal: "center",
+      vertical: "middle",
+    };
+
+    worksheet.getRow(1).height = 28;
+    worksheet.getRow(2).height = 20;
+    worksheet.getRow(3).height = 25;
+    worksheet.getRow(4).height = 25;
+    worksheet.getRow(5).height = 12;
+
+    // Logo sekolah
+    if (school.logo) {
+      const imageId = workbook.addImage({
+        buffer: school.logo.buffer as never,
+        extension: school.logo.extension,
+      });
+
+      worksheet.addImage(imageId, "A1:B4");
+    }
+
+    // ========================================
+    // HEADER TABEL
+    // ========================================
 
     const header = [
       "No",
@@ -483,49 +813,56 @@ export async function GET(request: Request) {
         vertical: "middle",
         wrapText: true,
       };
+
+      cell.border = {
+        top: { style: "thin" },
+        bottom: { style: "thin" },
+        left: { style: "thin" },
+        right: { style: "thin" },
+      };
     });
+
+    headerRow.height = 32;
+
+    // ========================================
+    // DATA PEMINJAMAN
+    // ========================================
 
     rows.forEach((row) => {
-      worksheet.addRow(row);
-    });
+      const dataRow = worksheet.addRow(row);
 
-    worksheet.columns = [
-      { width: 8 },
-      { width: 22 },
-      { width: 25 },
-      { width: 22 },
-      { width: 20 },
-      { width: 20 },
-      { width: 45 },
-      { width: 12 },
-      { width: 16 },
-      { width: 25 },
-    ];
+      dataRow.eachCell((cell) => {
+        cell.alignment = {
+          vertical: "middle",
+          wrapText: true,
+        };
+
+        cell.border = {
+          top: { style: "thin" },
+          bottom: { style: "thin" },
+          left: { style: "thin" },
+          right: { style: "thin" },
+        };
+      });
+
+      dataRow.height = 32;
+    });
 
     worksheet.views = [
       {
         state: "frozen",
-        ySplit: 4,
+        ySplit: 6,
       },
     ];
 
-    worksheet.eachRow((row, rowNumber) => {
-      if (rowNumber > 4) {
-        row.eachCell((cell) => {
-          cell.alignment = {
-            vertical: "middle",
-            wrapText: true,
-          };
+    worksheet.autoFilter = {
+      from: "A6",
+      to: "J6",
+    };
 
-          cell.border = {
-            bottom: {
-              style: "thin",
-              color: { argb: "FFE2E8F0" },
-            },
-          };
-        });
-      }
-    });
+    // ========================================
+    // RESPONSE EXCEL
+    // ========================================
 
     const buffer = await workbook.xlsx.writeBuffer();
 
@@ -533,8 +870,9 @@ export async function GET(request: Request) {
       headers: {
         "Content-Type":
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+
         "Content-Disposition":
-          'attachment; filename="laporan-peminjaman.xlsx"',
+          `attachment; filename="laporan-peminjaman-${exportedAt.toISOString().slice(0, 10)}.xlsx"`,
       },
     });
   }
@@ -547,13 +885,18 @@ export async function GET(request: Request) {
     ? rows
     : [["-", "-", "Tidak ada data", "-", "-", "-", "-", "-", "-", "-"]];
 
-  const pdfBuffer = await generatePdf(pdfRows);
+  const pdfBuffer = await generatePdf(
+    pdfRows,
+    school,
+    exportedAt,
+  );
 
   return new Response(new Uint8Array(pdfBuffer), {
     headers: {
       "Content-Type": "application/pdf",
+
       "Content-Disposition":
-        'attachment; filename="laporan-peminjaman.pdf"',
+        `attachment; filename="laporan-peminjaman-${exportedAt.toISOString().slice(0, 10)}.pdf"`,
     },
   });
 }
