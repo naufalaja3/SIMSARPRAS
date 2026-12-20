@@ -7,6 +7,7 @@ import { prisma } from "@/src/lib/prisma";
 import {
   requireAssetUser,
   getAssetScopeWhere,
+  getManagedUnit,
 } from "@/src/lib/asset-access";
 
 type ExportCondition =
@@ -68,6 +69,87 @@ function getTrackingLabel(value: string) {
     : "Kuantitas";
 }
 
+type StockLocation = {
+  id: string;
+  availableQuantity: number;
+  borrowedQuantity: number;
+  damagedQuantity: number;
+  maintenanceQuantity: number;
+  disposedQuantity: number;
+  room: {
+    name: string;
+    building: {
+      name: string;
+    };
+  } | null;
+};
+
+type StockTotals = {
+  quantity: number;
+  available: number;
+  borrowed: number;
+  damaged: number;
+  maintenance: number;
+  disposed: number;
+};
+
+function calculateStock(locations: StockLocation[]): StockTotals {
+  return locations.reduce(
+    (totals, location) => {
+      totals.available += location.availableQuantity;
+      totals.borrowed += location.borrowedQuantity;
+      totals.damaged += location.damagedQuantity;
+      totals.maintenance += location.maintenanceQuantity;
+      totals.disposed += location.disposedQuantity;
+
+      totals.quantity +=
+        location.availableQuantity +
+        location.borrowedQuantity +
+        location.damagedQuantity +
+        location.maintenanceQuantity +
+        location.disposedQuantity;
+
+      return totals;
+    },
+    {
+      quantity: 0,
+      available: 0,
+      borrowed: 0,
+      damaged: 0,
+      maintenance: 0,
+      disposed: 0,
+    },
+  );
+}
+
+function getLocationLabels(locations: StockLocation[]) {
+  return locations
+    .filter((location) => {
+      const quantity =
+        location.availableQuantity +
+        location.borrowedQuantity +
+        location.damagedQuantity +
+        location.maintenanceQuantity +
+        location.disposedQuantity;
+
+      return quantity > 0;
+    })
+    .map((location) => {
+      const roomName = location.room?.name ?? "Belum ditempatkan";
+      const buildingName =
+        location.room?.building.name ?? "Lokasi belum ditentukan";
+
+      const quantity =
+        location.availableQuantity +
+        location.borrowedQuantity +
+        location.damagedQuantity +
+        location.maintenanceQuantity +
+        location.disposedQuantity;
+
+      return `${buildingName} / ${roomName} (${quantity} unit)`;
+    });
+}
+
 export async function GET(request: Request) {
   await connection();
 
@@ -99,8 +181,23 @@ export async function GET(request: Request) {
     ? (rawStatus as ExportStatus)
     : undefined;
 
+  const assetScope = getAssetScopeWhere(user.role);
+  const managedUnit = getManagedUnit(user.role);
+
+  // Kepala Lab dan Kepala TU hanya mengambil stok
+  // dari ruangan unit pengelolaannya.
+  //
+  // WAKASEK mengambil semua lokasi, termasuk UNASSIGNED.
+  const stockLocationWhere = managedUnit
+    ? {
+        room: {
+          managementUnit: managedUnit,
+        },
+      }
+    : {};
+
   const where = {
-    ...getAssetScopeWhere(user.role),
+    ...assetScope,
 
     ...(condition ? { condition } : {}),
     ...(status ? { status } : {}),
@@ -140,27 +237,37 @@ export async function GET(request: Request) {
       : {}),
   };
 
+  // ==========================================
+  // AMBIL ASET DAN STOK SESUAI AKSES
+  // ==========================================
+
   const assets = await prisma.asset.findMany({
     where,
 
     include: {
-      category: true,
-
-      placements: {
-        where: {
-          endDate: null,
+      category: {
+        select: {
+          name: true,
         },
+      },
+
+      stockLocations: {
+        where: stockLocationWhere,
 
         include: {
           room: {
             include: {
-              building: true,
+              building: {
+                select: {
+                  name: true,
+                },
+              },
             },
           },
         },
 
         orderBy: {
-          startDate: "desc",
+          locationKey: "asc",
         },
       },
     },
@@ -173,6 +280,19 @@ export async function GET(request: Request) {
         assetCode: "asc",
       },
     ],
+  });
+
+  // Seluruh angka stok di bawah ini dihitung dari
+  // stockLocations yang sudah dibatasi berdasarkan unit.
+  const exportRows = assets.map((asset) => {
+    const locations = asset.stockLocations as StockLocation[];
+    const stock = calculateStock(locations);
+
+    return {
+      asset,
+      stock,
+      locations: getLocationLabels(locations),
+    };
   });
 
   const exportedAt = new Date();
@@ -193,9 +313,7 @@ export async function GET(request: Request) {
     workbook.title = "Laporan Inventaris SIMSARPRAS";
     workbook.created = exportedAt;
 
-    const worksheet = workbook.addWorksheet(
-      "Inventaris",
-    );
+    const worksheet = workbook.addWorksheet("Inventaris");
 
     worksheet.columns = [
       { header: "No", key: "no", width: 8 },
@@ -213,11 +331,11 @@ export async function GET(request: Request) {
       { header: "Dihapus", key: "disposed", width: 12 },
       { header: "Kondisi", key: "condition", width: 18 },
       { header: "Status", key: "status", width: 20 },
-      { header: "Gedung", key: "building", width: 24 },
-      { header: "Ruangan", key: "room", width: 24 },
+      { header: "Gedung / Ruangan", key: "location", width: 45 },
     ];
 
-    worksheet.mergeCells("A1:Q1");
+    worksheet.mergeCells("A1:P1");
+
     worksheet.getCell("A1").value =
       "LAPORAN INVENTARIS SARANA DAN PRASARANA";
 
@@ -231,7 +349,8 @@ export async function GET(request: Request) {
       vertical: "middle",
     };
 
-    worksheet.mergeCells("A2:Q2");
+    worksheet.mergeCells("A2:P2");
+
     worksheet.getCell("A2").value =
       `Tanggal ekspor: ${formatDate(exportedAt)}`;
 
@@ -271,8 +390,8 @@ export async function GET(request: Request) {
       };
     });
 
-    assets.forEach((asset, index) => {
-      const placement = asset.placements[0];
+    exportRows.forEach((rowData, index) => {
+      const { asset, stock, locations } = rowData;
 
       const row = worksheet.addRow({
         no: index + 1,
@@ -282,16 +401,17 @@ export async function GET(request: Request) {
         brand: asset.brand ?? "-",
         model: asset.model ?? "-",
         tracking: getTrackingLabel(asset.trackingType),
-        quantity: asset.quantity,
-        available: asset.availableQuantity,
-        borrowed: asset.borrowedQuantity,
-        damaged: asset.damagedQuantity,
-        maintenance: asset.maintenanceQuantity,
-        disposed: asset.disposedQuantity,
+        quantity: stock.quantity,
+        available: stock.available,
+        borrowed: stock.borrowed,
+        damaged: stock.damaged,
+        maintenance: stock.maintenance,
+        disposed: stock.disposed,
         condition: getConditionLabel(asset.condition),
         status: getStatusLabel(asset.status),
-        building: placement?.room.building.name ?? "-",
-        room: placement?.room.name ?? "-",
+        location: locations.length > 0
+          ? locations.join("\n")
+          : "-",
       });
 
       row.eachCell((cell) => {
@@ -307,6 +427,11 @@ export async function GET(request: Request) {
           wrapText: true,
         };
       });
+
+      row.height = Math.max(
+        24,
+        Math.min(90, locations.length * 18),
+      );
     });
 
     worksheet.views = [
@@ -318,7 +443,7 @@ export async function GET(request: Request) {
 
     worksheet.autoFilter = {
       from: "A4",
-      to: "Q4",
+      to: "P4",
     };
 
     const buffer = await workbook.xlsx.writeBuffer();
@@ -364,7 +489,8 @@ export async function GET(request: Request) {
 
       doc.on("error", reject);
 
-      doc.fontSize(15)
+      doc
+        .fontSize(15)
         .font("Helvetica-Bold")
         .text(
           "LAPORAN INVENTARIS SARANA DAN PRASARANA",
@@ -373,7 +499,8 @@ export async function GET(request: Request) {
 
       doc.moveDown(0.4);
 
-      doc.fontSize(9)
+      doc
+        .fontSize(9)
         .font("Helvetica")
         .text(
           `Tanggal ekspor: ${formatDate(exportedAt)}`,
@@ -383,52 +510,53 @@ export async function GET(request: Request) {
       doc.moveDown(1);
 
       const columns = [
-        { title: "No", width: 25 },
-        { title: "Kode Aset", width: 65 },
-        { title: "Nama Aset", width: 105 },
-        { title: "Kategori", width: 75 },
-        { title: "Jumlah", width: 38 },
+        { title: "No", width: 22 },
+        { title: "Kode", width: 55 },
+        { title: "Nama Aset", width: 85 },
+        { title: "Kategori", width: 62 },
+        { title: "Jumlah", width: 35 },
         { title: "Tersedia", width: 42 },
         { title: "Dipinjam", width: 42 },
-        { title: "Kondisi", width: 65 },
-        { title: "Status", width: 72 },
-        { title: "Gedung / Ruangan", width: 110 },
+        { title: "Rusak", width: 35 },
+        { title: "Perbaikan", width: 42 },
+        { title: "Dihapus", width: 35 },
+        { title: "Kondisi", width: 55 },
+        { title: "Status", width: 58 },
+        { title: "Gedung / Ruangan", width: 95 },
       ];
 
       const tableWidth = columns.reduce(
         (total, column) => total + column.width,
         0,
-        );
+      );
 
-        // Menghitung posisi agar tabel berada di tengah halaman
-        const startX = (doc.page.width - tableWidth) / 2;
+      const startX = (doc.page.width - tableWidth) / 2;
 
-        const rowHeight = 30;
-        let y = doc.y;
+      const rowHeight = 34;
+      const bottomLimit = 545;
+
+      let y = doc.y;
 
       function drawTableHeader() {
         let x = startX;
 
-        doc.rect(
-          startX,
-          y,
-          tableWidth,
-          rowHeight,
-        ).fill("#1D4ED8");
+        doc
+          .rect(startX, y, tableWidth, rowHeight)
+          .fill("#1D4ED8");
 
         columns.forEach((column) => {
           doc
             .fillColor("#FFFFFF")
             .font("Helvetica-Bold")
-            .fontSize(7)
+            .fontSize(6.5)
             .text(
               column.title,
-              x + 3,
-              y + 10,
+              x + 2,
+              y + 11,
               {
-                width: column.width - 6,
-                height: rowHeight - 6,
-                align: "left",
+                width: column.width - 4,
+                height: rowHeight - 4,
+                align: "center",
               },
             );
 
@@ -439,7 +567,7 @@ export async function GET(request: Request) {
       }
 
       function drawTableRow(values: string[]) {
-        if (y + rowHeight > 550) {
+        if (y + rowHeight > bottomLimit) {
           doc.addPage({
             size: "A4",
             layout: "landscape",
@@ -467,15 +595,16 @@ export async function GET(request: Request) {
           doc
             .fillColor("#111827")
             .font("Helvetica")
-            .fontSize(7)
+            .fontSize(6)
             .text(
               values[index] ?? "-",
-              x + 3,
-              y + 7,
+              x + 2,
+              y + 6,
               {
-                width: column.width - 6,
+                width: column.width - 4,
                 height: rowHeight - 8,
                 ellipsis: true,
+                lineBreak: true,
               },
             );
 
@@ -487,11 +616,11 @@ export async function GET(request: Request) {
 
       drawTableHeader();
 
-      assets.forEach((asset, index) => {
-        const placement = asset.placements[0];
+      exportRows.forEach((rowData, index) => {
+        const { asset, stock, locations } = rowData;
 
-        const location = placement
-          ? `${placement.room.building.name} / ${placement.room.name}`
+        const locationText = locations.length > 0
+          ? locations.join("; ")
           : "-";
 
         drawTableRow([
@@ -499,16 +628,19 @@ export async function GET(request: Request) {
           asset.assetCode,
           asset.name,
           asset.category.name,
-          String(asset.quantity),
-          String(asset.availableQuantity),
-          String(asset.borrowedQuantity),
+          String(stock.quantity),
+          String(stock.available),
+          String(stock.borrowed),
+          String(stock.damaged),
+          String(stock.maintenance),
+          String(stock.disposed),
           getConditionLabel(asset.condition),
           getStatusLabel(asset.status),
-          location,
+          locationText,
         ]);
       });
 
-      if (assets.length === 0) {
+      if (exportRows.length === 0) {
         doc
           .fillColor("#64748B")
           .font("Helvetica")

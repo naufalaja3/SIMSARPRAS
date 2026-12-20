@@ -64,26 +64,64 @@ async function ReportsContent() {
     : {};
 
   // ========================================
-  // BATASAN DATA PEMINJAMAN
+  // BATASAN LOKASI STOK
   // ========================================
 
-  const borrowingScope =
-    managedUnit !== null
-      ? {
-          items: {
-            some: {
-              asset: {
-                is: assetScope,
-              },
-            },
-            every: {
-              asset: {
-                is: assetScope,
-              },
+  // Kepala unit hanya mendapatkan stock location
+  // yang berada di unit pengelolaannya.
+  //
+  // WAKASEK mendapatkan seluruh lokasi, termasuk
+  // lokasi UNASSIGNED (roomId = null).
+
+  const stockLocationWhere = managedUnit
+    ? {
+        room: {
+          is: {
+            managementUnit: managedUnit,
+          },
+        },
+      }
+    : {};
+
+  // ========================================
+  // BATASAN TRANSAKSI PEMINJAMAN
+  // ========================================
+
+  // Transaksi hanya dihitung jika seluruh item
+  // peminjamannya berasal dari lokasi yang dapat
+  // diakses oleh pengguna.
+  //
+  // Ini mencegah transaksi unit lain ikut terbaca
+  // hanya karena menggunakan aset yang sama.
+
+  const borrowingScope = managedUnit
+    ? {
+        items: {
+          some: {
+            stockLocation: {
+              is: stockLocationWhere,
             },
           },
-        }
-      : {};
+          every: {
+            stockLocation: {
+              is: stockLocationWhere,
+            },
+          },
+        },
+      }
+    : {};
+
+  // ========================================
+  // BATASAN DATA PEMELIHARAAN
+  // ========================================
+
+  const maintenanceScope = managedUnit
+    ? {
+        stockLocation: {
+          is: stockLocationWhere,
+        },
+      }
+    : {};
 
   // ========================================
   // AMBIL DATA STATISTIK
@@ -91,11 +129,7 @@ async function ReportsContent() {
 
   const [
     totalAssets,
-    assetStock,
-    availableStock,
-    damagedStock,
-    maintenanceStock,
-    disposedStock,
+    stockLocations,
     totalRooms,
     totalBuildings,
     activeBorrowings,
@@ -103,47 +137,27 @@ async function ReportsContent() {
     activeMaintenance,
     completedMaintenance,
   ] = await Promise.all([
-    // Total data aset
+    // Jumlah jenis aset yang memiliki stok
+    // pada unit yang dapat diakses.
     prisma.asset.count({
       where: assetScope,
     }),
 
-    // Total jumlah barang
-    prisma.asset.aggregate({
-      where: assetScope,
-      _sum: {
-        quantity: true,
+    // Ambil rincian stok berdasarkan lokasi.
+    // Jangan gunakan agregat Asset karena satu aset
+    // dapat tersebar di beberapa unit.
+    prisma.assetStockLocation.findMany({
+      where: {
+        asset: {
+          is: assetScope,
+        },
+        ...stockLocationWhere,
       },
-    }),
-
-    // Stok tersedia
-    prisma.asset.aggregate({
-      where: assetScope,
-      _sum: {
+      select: {
         availableQuantity: true,
-      },
-    }),
-
-    // Stok rusak
-    prisma.asset.aggregate({
-      where: assetScope,
-      _sum: {
+        borrowedQuantity: true,
         damagedQuantity: true,
-      },
-    }),
-
-    // Stok dalam pemeliharaan
-    prisma.asset.aggregate({
-      where: assetScope,
-      _sum: {
         maintenanceQuantity: true,
-      },
-    }),
-
-    // Stok dihapus
-    prisma.asset.aggregate({
-      where: assetScope,
-      _sum: {
         disposedQuantity: true,
       },
     }),
@@ -185,9 +199,7 @@ async function ReportsContent() {
     // Pemeliharaan belum selesai
     prisma.maintenanceReport.count({
       where: {
-        asset: {
-          is: assetScope,
-        },
+        ...maintenanceScope,
         status: {
           in: ["REPORTED", "IN_PROGRESS"],
         },
@@ -197,23 +209,47 @@ async function ReportsContent() {
     // Pemeliharaan selesai
     prisma.maintenanceReport.count({
       where: {
-        asset: {
-          is: assetScope,
-        },
+        ...maintenanceScope,
         status: "COMPLETED",
       },
     }),
   ]);
 
-  const totalQuantity = assetStock._sum.quantity ?? 0;
-  const availableQuantity =
-    availableStock._sum.availableQuantity ?? 0;
-  const damagedQuantity =
-    damagedStock._sum.damagedQuantity ?? 0;
-  const maintenanceQuantity =
-    maintenanceStock._sum.maintenanceQuantity ?? 0;
-  const disposedQuantity =
-    disposedStock._sum.disposedQuantity ?? 0;
+  // ========================================
+  // HITUNG TOTAL STOK DARI STOCK LOCATIONS
+  // ========================================
+
+  const stockSummary = stockLocations.reduce(
+    (total, location) => {
+      total.available += location.availableQuantity;
+      total.borrowed += location.borrowedQuantity;
+      total.damaged += location.damagedQuantity;
+      total.maintenance += location.maintenanceQuantity;
+      total.disposed += location.disposedQuantity;
+
+      return total;
+    },
+    {
+      available: 0,
+      borrowed: 0,
+      damaged: 0,
+      maintenance: 0,
+      disposed: 0,
+    },
+  );
+
+  const availableQuantity = stockSummary.available;
+  const borrowedQuantity = stockSummary.borrowed;
+  const damagedQuantity = stockSummary.damaged;
+  const maintenanceQuantity = stockSummary.maintenance;
+  const disposedQuantity = stockSummary.disposed;
+
+  const totalQuantity =
+    availableQuantity +
+    borrowedQuantity +
+    damagedQuantity +
+    maintenanceQuantity +
+    disposedQuantity;
 
   // ========================================
   // KARTU STATISTIK
@@ -313,7 +349,6 @@ async function ReportsContent() {
 
   return (
     <div className="space-y-6">
-
       {/* ======================================
           HEADER
       ====================================== */}
@@ -413,7 +448,6 @@ async function ReportsContent() {
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600">

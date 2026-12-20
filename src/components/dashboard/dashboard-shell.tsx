@@ -143,70 +143,90 @@ const navigation: Record<UserRole, MenuGroup[]> = {
   ],
 
   KEPALA_LAB: [
-    {
-      title: "UTAMA",
-      items: [
-        {
-          label: "Dashboard",
-          href: "/dashboard",
-          icon: LayoutDashboard,
-        },
-      ],
-    },
-    {
-      title: "PENGELOLAAN LABORATORIUM",
-      items: [
-        {
-          label: "Inventaris Aset",
-          href: "/dashboard/assets",
-          icon: Package,
-        },
-        {
-          label: "Peminjaman",
-          href: "/dashboard/borrowings",
-          icon: ClipboardList,
-        },
-        {
-          label: "Pemeliharaan",
-          href: "/dashboard/maintenance",
-          icon: Wrench,
-        },
-      ],
-    },
-  ],
+  {
+    title: "UTAMA",
+    items: [
+      {
+        label: "Dashboard",
+        href: "/dashboard",
+        icon: LayoutDashboard,
+      },
+    ],
+  },
+  {
+    title: "PENGELOLAAN LABORATORIUM",
+    items: [
+      {
+        label: "Inventaris Aset",
+        href: "/dashboard/assets",
+        icon: Package,
+      },
+      {
+        label: "Peminjaman",
+        href: "/dashboard/borrowings",
+        icon: ClipboardList,
+      },
+      {
+        label: "Mutasi Aset",
+        href: "/dashboard/mutations",
+        icon: ArrowLeftRight,
+      },
+      {
+        label: "Pemeliharaan",
+        href: "/dashboard/maintenance",
+        icon: Wrench,
+      },
+      {
+        label: "Laporan",
+        href: "/dashboard/reports",
+        icon: FileBarChart,
+      },
+    ],
+  },
+],
 
   KEPALA_TU: [
-    {
-      title: "UTAMA",
-      items: [
-        {
-          label: "Dashboard",
-          href: "/dashboard",
-          icon: LayoutDashboard,
-        },
-      ],
-    },
-    {
-      title: "PENGELOLAAN TATA USAHA",
-      items: [
-        {
-          label: "Inventaris Aset",
-          href: "/dashboard/assets",
-          icon: Package,
-        },
-        {
-          label: "Peminjaman",
-          href: "/dashboard/borrowings",
-          icon: ClipboardList,
-        },
-        {
-          label: "Pemeliharaan",
-          href: "/dashboard/maintenance",
-          icon: Wrench,
-        },
-      ],
-    },
-  ],
+  {
+    title: "UTAMA",
+    items: [
+      {
+        label: "Dashboard",
+        href: "/dashboard",
+        icon: LayoutDashboard,
+      },
+    ],
+  },
+  {
+    title: "PENGELOLAAN TATA USAHA",
+    items: [
+      {
+        label: "Inventaris Aset",
+        href: "/dashboard/assets",
+        icon: Package,
+      },
+      {
+        label: "Peminjaman",
+        href: "/dashboard/borrowings",
+        icon: ClipboardList,
+      },
+      {
+        label: "Mutasi Aset",
+        href: "/dashboard/mutations",
+        icon: ArrowLeftRight,
+      },
+      {
+        label: "Pemeliharaan",
+        href: "/dashboard/maintenance",
+        icon: Wrench,
+      },
+      {
+        label: "Laporan",
+        href: "/dashboard/reports",
+        icon: FileBarChart,
+      },
+    ],
+  },
+],
 };
 
 const roleLabels: Record<UserRole, string> = {
