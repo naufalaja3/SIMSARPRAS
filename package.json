@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "reset:demo": "tsx scripts/reset-demo.ts"
   },
   "dependencies": {
     "@prisma/adapter-mariadb": "^7.10.1",

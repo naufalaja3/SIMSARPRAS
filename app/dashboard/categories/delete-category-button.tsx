@@ -1,7 +1,8 @@
-
 "use client";
 
+import { useRef } from "react";
 import { deleteCategory } from "./actions";
+import { useConfirmDialog } from "@/src/components/ui/dialog-provider";
 import { Trash2 } from "lucide-react";
 
 type DeleteCategoryButtonProps = {
@@ -13,13 +14,31 @@ export default function DeleteCategoryButton({
   categoryId,
   categoryName,
 }: DeleteCategoryButtonProps) {
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    const confirmed = window.confirm(
-      `Apakah kamu yakin ingin menghapus kategori "${categoryName}"?`
-    );
+  const { confirmDialog } = useConfirmDialog();
+  const skipConfirmation = useRef(false);
 
-    if (!confirmed) {
-      event.preventDefault();
+  async function handleSubmit(
+    event: React.FormEvent<HTMLFormElement>
+  ) {
+    if (skipConfirmation.current) {
+      skipConfirmation.current = false;
+      return;
+    }
+
+    event.preventDefault();
+
+    const form = event.currentTarget;
+
+    const confirmed = await confirmDialog({
+      title: "Hapus Kategori?",
+      description: `Apakah kamu yakin ingin menghapus kategori "${categoryName}"?`,
+      confirmText: "Ya, Hapus",
+      variant: "danger",
+    });
+
+    if (confirmed) {
+      skipConfirmation.current = true;
+      form.requestSubmit();
     }
   }
 

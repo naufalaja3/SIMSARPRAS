@@ -1,7 +1,8 @@
-
 "use client";
 
+import { useRef } from "react";
 import { deleteBuilding } from "./actions";
+import { useConfirmDialog } from "@/src/components/ui/dialog-provider";
 import { Trash2 } from "lucide-react";
 
 type DeleteBuildingFormProps = {
@@ -13,28 +14,37 @@ export default function DeleteBuildingForm({
   buildingId,
   buildingName,
 }: DeleteBuildingFormProps) {
-  function handleSubmit(
+  const { confirmDialog } = useConfirmDialog();
+  const skipConfirmation = useRef(false);
+
+  async function handleSubmit(
     event: React.FormEvent<HTMLFormElement>
   ) {
-    const confirmed = window.confirm(
-      `Apakah kamu yakin ingin menghapus gedung "${buildingName}"?\n\nTindakan ini tidak dapat dibatalkan.`
-    );
+    if (skipConfirmation.current) {
+      skipConfirmation.current = false;
+      return;
+    }
 
-    if (!confirmed) {
-      event.preventDefault();
+    event.preventDefault();
+
+    const form = event.currentTarget;
+
+    const confirmed = await confirmDialog({
+      title: "Hapus Gedung?",
+      description: `Apakah kamu yakin ingin menghapus gedung "${buildingName}"?\n\nTindakan ini tidak dapat dibatalkan.`,
+      confirmText: "Ya, Hapus",
+      variant: "danger",
+    });
+
+    if (confirmed) {
+      skipConfirmation.current = true;
+      form.requestSubmit();
     }
   }
 
   return (
-    <form
-      action={deleteBuilding}
-      onSubmit={handleSubmit}
-    >
-      <input
-        type="hidden"
-        name="id"
-        value={buildingId}
-      />
+    <form action={deleteBuilding} onSubmit={handleSubmit}>
+      <input type="hidden" name="id" value={buildingId} />
 
       <button
         type="submit"

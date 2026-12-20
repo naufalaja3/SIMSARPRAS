@@ -1,7 +1,8 @@
-
 "use client";
 
+import { useRef } from "react";
 import { updateUserStatus } from "@/app/dashboard/users/actions";
+import { useConfirmDialog } from "@/src/components/ui/dialog-provider";
 import { Power } from "lucide-react";
 
 type UserStatusButtonProps = {
@@ -15,22 +16,40 @@ export default function UserStatusButton({
   isActive,
   isCurrentUser,
 }: UserStatusButtonProps) {
+  const { confirmDialog } = useConfirmDialog();
+  const skipConfirmation = useRef(false);
+
   const actionLabel = isActive ? "Nonaktifkan" : "Aktifkan";
 
-  return (
-    <form
-      action={updateUserStatus}
-      onSubmit={(event) => {
-        const confirmed = window.confirm(
-          `Apakah kamu yakin ingin ${actionLabel.toLowerCase()} akun ini?`
-        );
+  async function handleSubmit(
+    event: React.FormEvent<HTMLFormElement>
+  ) {
+    if (skipConfirmation.current) {
+      skipConfirmation.current = false;
+      return;
+    }
 
-        if (!confirmed) {
-          event.preventDefault();
-        }
-      }}
-    >
+    event.preventDefault();
+
+    const form = event.currentTarget;
+
+    const confirmed = await confirmDialog({
+      title: `${actionLabel} Pengguna?`,
+      description: `Apakah kamu yakin ingin ${actionLabel.toLowerCase()} akun ini?`,
+      confirmText: `Ya, ${actionLabel}`,
+      variant: isActive ? "danger" : "success",
+    });
+
+    if (confirmed) {
+      skipConfirmation.current = true;
+      form.requestSubmit();
+    }
+  }
+
+  return (
+    <form action={updateUserStatus} onSubmit={handleSubmit}>
       <input type="hidden" name="id" value={userId} />
+
       <input
         type="hidden"
         name="isActive"

@@ -1,4 +1,3 @@
-
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -66,19 +65,19 @@ async function AuthenticatedLayout({
   });
 
   return (
-    <DashboardShell
-      user={{
-        name: currentUser.name ?? "Pengguna",
-        email: currentUser.email ?? "",
-        role: currentUser.role,
-      }}
-      school={{
-        name: school?.schoolName ?? "Nama Sekolah",
-        logoUrl: school?.logoUrl ?? null,
-      }}
-    >
-      {children}
-    </DashboardShell>
+  <DashboardShell
+    user={{
+      name: currentUser.name ?? "Pengguna",
+      email: currentUser.email ?? "",
+      role: currentUser.role,
+    }}
+    school={{
+      name: school?.schoolName ?? "Nama Sekolah",
+      logoUrl: school?.logoUrl ?? null,
+    }}
+  >
+    {children}
+  </DashboardShell>
   );
 }
 

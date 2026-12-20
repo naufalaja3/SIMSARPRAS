@@ -1,7 +1,8 @@
-
 "use client";
 
+import { useRef } from "react";
 import { deleteUser } from "@/app/dashboard/users/actions";
+import { useConfirmDialog } from "@/src/components/ui/dialog-provider";
 import { Trash2 } from "lucide-react";
 
 type DeleteUserButtonProps = {
@@ -13,19 +14,36 @@ export default function DeleteUserButton({
   userId,
   userName,
 }: DeleteUserButtonProps) {
-  return (
-    <form
-      action={deleteUser}
-      onSubmit={(event) => {
-        const confirmed = window.confirm(
-          `Apakah kamu yakin ingin menghapus pengguna "${userName}"? Data pengguna tidak akan dihapus permanen.`
-        );
+  const { confirmDialog } = useConfirmDialog();
+  const skipConfirmation = useRef(false);
 
-        if (!confirmed) {
-          event.preventDefault();
-        }
-      }}
-    >
+  async function handleSubmit(
+    event: React.FormEvent<HTMLFormElement>
+  ) {
+    if (skipConfirmation.current) {
+      skipConfirmation.current = false;
+      return;
+    }
+
+    event.preventDefault();
+
+    const form = event.currentTarget;
+
+    const confirmed = await confirmDialog({
+      title: "Hapus Pengguna?",
+      description: `Apakah kamu yakin ingin menghapus pengguna "${userName}"?\n\nData pengguna tidak akan dihapus permanen.`,
+      confirmText: "Ya, Hapus",
+      variant: "danger",
+    });
+
+    if (confirmed) {
+      skipConfirmation.current = true;
+      form.requestSubmit();
+    }
+  }
+
+  return (
+    <form action={deleteUser} onSubmit={handleSubmit}>
       <input type="hidden" name="id" value={userId} />
 
       <button

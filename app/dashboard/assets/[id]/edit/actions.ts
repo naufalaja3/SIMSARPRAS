@@ -150,7 +150,10 @@ function calculateQuantityAssetStatus(stock: {
   maintenanceQuantity: number;
   disposedQuantity: number;
 }) {
-  if (stock.disposedQuantity === stock.quantity) {
+  if (
+    stock.quantity > 0 &&
+    stock.disposedQuantity >= stock.quantity
+  ) {
     return "DISPOSED" as const;
   }
 
@@ -162,7 +165,10 @@ function calculateQuantityAssetStatus(stock: {
     return "BORROWED" as const;
   }
 
-  if (stock.maintenanceQuantity > 0) {
+  if (
+    stock.maintenanceQuantity > 0 ||
+    stock.damagedQuantity > 0
+  ) {
     return "MAINTENANCE" as const;
   }
 
@@ -289,7 +295,7 @@ export async function updateAsset(formData: FormData) {
 
     if (
       !quantityValue ||
-      !Number.isInteger(newQuantity) ||
+      !Number.isSafeInteger(newQuantity) ||
       newQuantity < 1 ||
       newQuantity > 100000
     ) {
@@ -561,7 +567,7 @@ export async function updateAsset(formData: FormData) {
         }
       }
 
-      // Ambil penempatan aktif terbaru.
+      // Ambil penempatan aktif sebelum perubahan.
       const currentPlacement = await tx.assetPlacement.findFirst({
         where: {
           assetId: id,
@@ -575,33 +581,6 @@ export async function updateAsset(formData: FormData) {
       const newRoomId = roomId || null;
       const oldRoomId = currentPlacement?.roomId ?? null;
 
-      // Proses perubahan lokasi jika berbeda.
-      if (newRoomId !== oldRoomId) {
-        if (currentPlacement) {
-          await tx.assetPlacement.update({
-            where: {
-              id: currentPlacement.id,
-            },
-            data: {
-              endDate: new Date(),
-            },
-          });
-        }
-
-        if (newRoomId) {
-          await tx.assetPlacement.create({
-            data: {
-              assetId: id,
-              roomId: newRoomId,
-              assignedBy: user.id,
-              startDate: new Date(),
-              endDate: null,
-              notes: "Perubahan lokasi melalui edit inventaris.",
-            },
-          });
-        }
-      }
-
       // Ambil stok terbaru dari database.
       const currentAsset = await tx.asset.findUnique({
         where: { id },
@@ -611,7 +590,7 @@ export async function updateAsset(formData: FormData) {
         throw new Error("ASSET_NOT_FOUND");
       }
 
-      let stockUpdate = {};
+      let stockUpdate: Record<string, number> = {};
 
       let finalStatus = status as
         | "AVAILABLE"
@@ -631,7 +610,6 @@ export async function updateAsset(formData: FormData) {
           currentAsset.maintenanceQuantity +
           currentAsset.disposedQuantity;
 
-        // Aset individual harus memiliki total stok 1.
         if (
           currentAsset.quantity !== 1 ||
           currentTotal !== 1
@@ -651,7 +629,6 @@ export async function updateAsset(formData: FormData) {
           : currentAsset.availableQuantity === 1;
 
         if (needsStockMovement) {
-          // Jangan mengubah stok jika ada laporan pemeliharaan aktif.
           const activeMaintenanceReport =
             await tx.maintenanceReport.findFirst({
               where: {
@@ -660,9 +637,7 @@ export async function updateAsset(formData: FormData) {
                   in: ["REPORTED", "IN_PROGRESS"],
                 },
               },
-              select: {
-                id: true,
-              },
+              select: { id: true },
             });
 
           if (activeMaintenanceReport) {
@@ -677,7 +652,6 @@ export async function updateAsset(formData: FormData) {
           currentAsset.damagedQuantity;
 
         if (isTargetGood) {
-          // Rusak -> Tersedia
           if (
             currentAsset.damagedQuantity === 1 &&
             currentAsset.availableQuantity === 0 &&
@@ -696,7 +670,6 @@ export async function updateAsset(formData: FormData) {
 
           finalStatus = "AVAILABLE";
         } else {
-          // Tersedia -> Rusak
           if (
             currentAsset.availableQuantity === 1 &&
             currentAsset.damagedQuantity === 0 &&
@@ -737,6 +710,8 @@ export async function updateAsset(formData: FormData) {
           throw new Error("INVALID_STOCK");
         }
 
+        // Stok individual tetap mengikuti mekanisme lama.
+        // Perubahan stok individual melalui alur stok khusus.
         stockUpdate = {
           availableQuantity: newStock.availableQuantity,
           damagedQuantity: newStock.damagedQuantity,
@@ -744,7 +719,7 @@ export async function updateAsset(formData: FormData) {
       }
 
       // =====================================================
-      // PERHITUNGAN STOK ASET QUANTITY
+      // PERHITUNGAN DAN SINKRONISASI STOK QUANTITY
       // =====================================================
 
       if (currentAsset.trackingType === "QUANTITY") {
@@ -752,37 +727,55 @@ export async function updateAsset(formData: FormData) {
           throw new Error("INVALID_STOCK");
         }
 
-        const currentTotal =
-          currentAsset.availableQuantity +
-          currentAsset.borrowedQuantity +
-          currentAsset.damagedQuantity +
-          currentAsset.maintenanceQuantity +
-          currentAsset.disposedQuantity;
+        const currentStock = {
+          availableQuantity: currentAsset.availableQuantity,
+          borrowedQuantity: currentAsset.borrowedQuantity,
+          damagedQuantity: currentAsset.damagedQuantity,
+          maintenanceQuantity: currentAsset.maintenanceQuantity,
+          disposedQuantity: currentAsset.disposedQuantity,
+        };
 
-        // Pastikan stok lama konsisten.
-        if (currentTotal !== currentAsset.quantity) {
+        const currentTotal =
+          currentStock.availableQuantity +
+          currentStock.borrowedQuantity +
+          currentStock.damagedQuantity +
+          currentStock.maintenanceQuantity +
+          currentStock.disposedQuantity;
+
+        if (
+          !Number.isSafeInteger(currentAsset.quantity) ||
+          currentAsset.quantity < 1 ||
+          currentTotal !== currentAsset.quantity ||
+          Object.values(currentStock).some(
+            (value) =>
+              !Number.isSafeInteger(value) || value < 0
+          )
+        ) {
           throw new Error("INVALID_STOCK");
         }
 
+        // Selisih perubahan total aset.
         const difference =
           newQuantity - currentAsset.quantity;
 
-        // Penambahan masuk ke stok tersedia.
-        // Pengurangan hanya mengambil stok tersedia.
         const newAvailableQuantity =
-          currentAsset.availableQuantity + difference;
+          currentStock.availableQuantity + difference;
 
-        if (newAvailableQuantity < 0) {
+        // Pengurangan hanya boleh mengambil stok tersedia.
+        if (
+          newAvailableQuantity < 0 ||
+          !Number.isSafeInteger(newAvailableQuantity)
+        ) {
           throw new Error("INVALID_STOCK");
         }
 
         const newStock = {
           quantity: newQuantity,
           availableQuantity: newAvailableQuantity,
-          borrowedQuantity: currentAsset.borrowedQuantity,
-          damagedQuantity: currentAsset.damagedQuantity,
-          maintenanceQuantity: currentAsset.maintenanceQuantity,
-          disposedQuantity: currentAsset.disposedQuantity,
+          borrowedQuantity: currentStock.borrowedQuantity,
+          damagedQuantity: currentStock.damagedQuantity,
+          maintenanceQuantity: currentStock.maintenanceQuantity,
+          disposedQuantity: currentStock.disposedQuantity,
         };
 
         const newStockTotal =
@@ -796,9 +789,453 @@ export async function updateAsset(formData: FormData) {
           throw new Error("INVALID_STOCK");
         }
 
-        stockUpdate = newStock;
+        // =================================================
+        // SINKRONISASI STOCK LOCATION
+        // =================================================
 
+        if (difference !== 0) {
+          let locations =
+            await tx.assetStockLocation.findMany({
+              where: {
+                assetId: id,
+              },
+              orderBy: {
+                locationKey: "asc",
+              },
+              select: {
+                id: true,
+                assetId: true,
+                roomId: true,
+                locationKey: true,
+                availableQuantity: true,
+                borrowedQuantity: true,
+                damagedQuantity: true,
+                maintenanceQuantity: true,
+                disposedQuantity: true,
+              },
+            });
+
+          if (locations.length === 0) {
+            throw new Error("INVALID_STOCK");
+          }
+
+          const locationTotals = {
+            availableQuantity: 0,
+            borrowedQuantity: 0,
+            damagedQuantity: 0,
+            maintenanceQuantity: 0,
+            disposedQuantity: 0,
+          };
+
+          for (const location of locations) {
+            for (const field of Object.keys(
+              locationTotals
+            ) as Array<keyof typeof locationTotals>) {
+              const value = location[field];
+
+              if (
+                !Number.isSafeInteger(value) ||
+                value < 0
+              ) {
+                throw new Error("INVALID_STOCK");
+              }
+
+              locationTotals[field] += value;
+            }
+          }
+
+          // ===============================================
+          // PERBAIKAN SELISIH STOK LAMA
+          // ===============================================
+
+          const nonAvailableFields = [
+            "borrowedQuantity",
+            "damagedQuantity",
+            "maintenanceQuantity",
+            "disposedQuantity",
+          ] as const;
+
+          // Bucket selain tersedia tidak boleh diperbaiki
+          // otomatis karena dapat berkaitan dengan transaksi.
+          for (const field of nonAvailableFields) {
+            if (
+              locationTotals[field] !== currentStock[field]
+            ) {
+              throw new Error("INVALID_STOCK");
+            }
+          }
+
+          // Hitung selisih stok tersedia antara agregat
+          // dan seluruh lokasi.
+          const availableDifference =
+            currentStock.availableQuantity -
+            locationTotals.availableQuantity;
+
+          if (
+            !Number.isSafeInteger(availableDifference)
+          ) {
+            throw new Error("INVALID_STOCK");
+          }
+
+          if (availableDifference !== 0) {
+            const repairRoomId = oldRoomId;
+            const repairLocationKey =
+              repairRoomId ?? "UNASSIGNED";
+
+            let repairLocation =
+              locations.find(
+                (location) =>
+                  location.locationKey ===
+                  repairLocationKey
+              );
+
+            // Jika saldo agregat lebih besar daripada lokasi,
+            // selisih ditambahkan ke lokasi penempatan lama.
+            if (availableDifference > 0) {
+              if (!repairLocation) {
+                repairLocation =
+                  await tx.assetStockLocation.create({
+                    data: {
+                      assetId: id,
+                      roomId: repairRoomId,
+                      locationKey: repairLocationKey,
+                      availableQuantity: 0,
+                      borrowedQuantity: 0,
+                      damagedQuantity: 0,
+                      maintenanceQuantity: 0,
+                      disposedQuantity: 0,
+                    },
+                    select: {
+                      id: true,
+                      assetId: true,
+                      roomId: true,
+                      locationKey: true,
+                      availableQuantity: true,
+                      borrowedQuantity: true,
+                      damagedQuantity: true,
+                      maintenanceQuantity: true,
+                      disposedQuantity: true,
+                    },
+                  });
+
+                locations = [...locations, repairLocation];
+              }
+
+              if (
+                repairLocation.roomId !== repairRoomId
+              ) {
+                throw new Error("INVALID_STOCK");
+              }
+
+              const repaired =
+                await tx.assetStockLocation.updateMany({
+                  where: {
+                    id: repairLocation.id,
+                    assetId: id,
+                    roomId: repairRoomId,
+                    locationKey: repairLocationKey,
+                    availableQuantity:
+                      repairLocation.availableQuantity,
+                    borrowedQuantity:
+                      repairLocation.borrowedQuantity,
+                    damagedQuantity:
+                      repairLocation.damagedQuantity,
+                    maintenanceQuantity:
+                      repairLocation.maintenanceQuantity,
+                    disposedQuantity:
+                      repairLocation.disposedQuantity,
+                  },
+                  data: {
+                    availableQuantity: {
+                      increment: availableDifference,
+                    },
+                  },
+                });
+
+              if (repaired.count !== 1) {
+                throw new Error("INVALID_STOCK");
+              }
+            }
+
+            // Jika saldo lokasi lebih besar daripada agregat,
+            // kurangi selisih dari stok tersedia lokasi lama.
+            if (availableDifference < 0) {
+              const amountToRemove =
+                Math.abs(availableDifference);
+
+              if (
+                !repairLocation ||
+                repairLocation.roomId !== repairRoomId ||
+                repairLocation.availableQuantity <
+                  amountToRemove
+              ) {
+                throw new Error("INVALID_STOCK");
+              }
+
+              const repaired =
+                await tx.assetStockLocation.updateMany({
+                  where: {
+                    id: repairLocation.id,
+                    assetId: id,
+                    roomId: repairRoomId,
+                    locationKey: repairLocationKey,
+                    availableQuantity:
+                      repairLocation.availableQuantity,
+                    borrowedQuantity:
+                      repairLocation.borrowedQuantity,
+                    damagedQuantity:
+                      repairLocation.damagedQuantity,
+                    maintenanceQuantity:
+                      repairLocation.maintenanceQuantity,
+                    disposedQuantity:
+                      repairLocation.disposedQuantity,
+                  },
+                  data: {
+                    availableQuantity: {
+                      decrement: amountToRemove,
+                    },
+                  },
+                });
+
+              if (repaired.count !== 1) {
+                throw new Error("INVALID_STOCK");
+              }
+            }
+
+            // Ambil ulang seluruh lokasi setelah rekonsiliasi.
+            locations =
+              await tx.assetStockLocation.findMany({
+                where: {
+                  assetId: id,
+                },
+                orderBy: {
+                  locationKey: "asc",
+                },
+                select: {
+                  id: true,
+                  assetId: true,
+                  roomId: true,
+                  locationKey: true,
+                  availableQuantity: true,
+                  borrowedQuantity: true,
+                  damagedQuantity: true,
+                  maintenanceQuantity: true,
+                  disposedQuantity: true,
+                },
+              });
+          }
+
+          // ===============================================
+          // VALIDASI ULANG SELURUH SALDO LOKASI
+          // ===============================================
+
+          const verifiedTotals = {
+            availableQuantity: 0,
+            borrowedQuantity: 0,
+            damagedQuantity: 0,
+            maintenanceQuantity: 0,
+            disposedQuantity: 0,
+          };
+
+          for (const location of locations) {
+            for (const field of Object.keys(
+              verifiedTotals
+            ) as Array<keyof typeof verifiedTotals>) {
+              const value = location[field];
+
+              if (
+                !Number.isSafeInteger(value) ||
+                value < 0
+              ) {
+                throw new Error("INVALID_STOCK");
+              }
+
+              verifiedTotals[field] += value;
+            }
+          }
+
+          for (const field of Object.keys(
+            currentStock
+          ) as Array<keyof typeof currentStock>) {
+            if (
+              verifiedTotals[field] !== currentStock[field]
+            ) {
+              throw new Error("INVALID_STOCK");
+            }
+          }
+
+          // ===============================================
+          // PENAMBAHAN STOK
+          // ===============================================
+
+          if (difference > 0) {
+            const targetRoomId = newRoomId;
+            const targetLocationKey =
+              targetRoomId ?? "UNASSIGNED";
+
+            let targetLocation =
+              locations.find(
+                (location) =>
+                  location.locationKey ===
+                  targetLocationKey
+              );
+
+            if (!targetLocation) {
+              await tx.assetStockLocation.create({
+                data: {
+                  assetId: id,
+                  roomId: targetRoomId,
+                  locationKey: targetLocationKey,
+                  availableQuantity: difference,
+                  borrowedQuantity: 0,
+                  damagedQuantity: 0,
+                  maintenanceQuantity: 0,
+                  disposedQuantity: 0,
+                },
+              });
+            } else {
+              if (
+                targetLocation.roomId !== targetRoomId
+              ) {
+                throw new Error("INVALID_STOCK");
+              }
+
+              const updatedLocation =
+                await tx.assetStockLocation.updateMany({
+                  where: {
+                    id: targetLocation.id,
+                    assetId: id,
+                    roomId: targetRoomId,
+                    locationKey: targetLocationKey,
+                    availableQuantity:
+                      targetLocation.availableQuantity,
+                    borrowedQuantity:
+                      targetLocation.borrowedQuantity,
+                    damagedQuantity:
+                      targetLocation.damagedQuantity,
+                    maintenanceQuantity:
+                      targetLocation.maintenanceQuantity,
+                    disposedQuantity:
+                      targetLocation.disposedQuantity,
+                  },
+                  data: {
+                    availableQuantity: {
+                      increment: difference,
+                    },
+                  },
+                });
+
+              if (updatedLocation.count !== 1) {
+                throw new Error("INVALID_STOCK");
+              }
+            }
+          }
+
+          // ===============================================
+          // PENGURANGAN STOK
+          // ===============================================
+
+          if (difference < 0) {
+            let remaining = Math.abs(difference);
+
+            const targetLocationKey =
+              newRoomId ?? "UNASSIGNED";
+
+            const orderedLocations = [
+              ...locations.filter(
+                (location) =>
+                  location.locationKey ===
+                  targetLocationKey
+              ),
+              ...locations.filter(
+                (location) =>
+                  location.locationKey !==
+                  targetLocationKey
+              ),
+            ];
+
+            for (const location of orderedLocations) {
+              if (remaining <= 0) break;
+
+              if (location.availableQuantity <= 0) {
+                continue;
+              }
+
+              const allocated = Math.min(
+                location.availableQuantity,
+                remaining
+              );
+
+              const updatedLocation =
+                await tx.assetStockLocation.updateMany({
+                  where: {
+                    id: location.id,
+                    assetId: id,
+                    roomId: location.roomId,
+                    locationKey: location.locationKey,
+                    availableQuantity:
+                      location.availableQuantity,
+                    borrowedQuantity:
+                      location.borrowedQuantity,
+                    damagedQuantity:
+                      location.damagedQuantity,
+                    maintenanceQuantity:
+                      location.maintenanceQuantity,
+                    disposedQuantity:
+                      location.disposedQuantity,
+                  },
+                  data: {
+                    availableQuantity: {
+                      decrement: allocated,
+                    },
+                  },
+                });
+
+              if (updatedLocation.count !== 1) {
+                throw new Error("INVALID_STOCK");
+              }
+
+              remaining -= allocated;
+            }
+
+            if (remaining !== 0) {
+              throw new Error("INVALID_STOCK");
+            }
+          }
+        }
+
+        stockUpdate = newStock;
         finalStatus = calculateQuantityAssetStatus(newStock);
+      }
+
+      // =====================================================
+      // PERUBAHAN RIWAYAT PENEMPATAN
+      // =====================================================
+
+      if (newRoomId !== oldRoomId) {
+        if (currentPlacement) {
+          await tx.assetPlacement.update({
+            where: {
+              id: currentPlacement.id,
+            },
+            data: {
+              endDate: new Date(),
+            },
+          });
+        }
+
+        if (newRoomId) {
+          await tx.assetPlacement.create({
+            data: {
+              assetId: id,
+              roomId: newRoomId,
+              assignedBy: user.id,
+              startDate: new Date(),
+              endDate: null,
+              notes: "Perubahan lokasi melalui edit inventaris.",
+            },
+          });
+        }
       }
 
       // =====================================================
@@ -818,7 +1255,6 @@ export async function updateAsset(formData: FormData) {
           acquisitionSource: acquisitionSource || null,
           acquisitionCost,
 
-          // Kondisi hanya dapat diubah untuk aset individual.
           ...(currentAsset.trackingType === "INDIVIDUAL"
             ? {
                 condition: condition as

@@ -10,6 +10,8 @@ import {
   AlertTriangle,
 } from "lucide-react";
 
+import { useConfirmDialog } from "@/src/components/ui/dialog-provider";
+
 import {
   approveMutation,
   rejectMutation,
@@ -26,16 +28,23 @@ export default function MutationDetailActions({
   status,
 }: Props) {
   const router = useRouter();
+  const { confirmDialog } = useConfirmDialog();
 
   const [isPending, startTransition] = useTransition();
   const [rejectionNotes, setRejectionNotes] = useState("");
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
 
-  function handleApprove() {
-    if (!window.confirm("Setujui permintaan mutasi ini?")) {
-      return;
-    }
+  async function handleApprove() {
+    const confirmed = await confirmDialog({
+      title: "Setujui Permintaan Mutasi?",
+      description:
+        "Apakah kamu yakin ingin menyetujui permintaan mutasi ini?",
+      confirmText: "Ya, Setujui",
+      variant: "success",
+    });
+
+    if (!confirmed) return;
 
     setMessage("");
 
@@ -51,23 +60,29 @@ export default function MutationDetailActions({
     });
   }
 
-  function handleReject() {
+  async function handleReject() {
     if (!rejectionNotes.trim()) {
       setMessage("Alasan penolakan wajib diisi.");
       setIsError(true);
       return;
     }
 
-    if (!window.confirm("Tolak permintaan mutasi ini?")) {
-      return;
-    }
+    const confirmed = await confirmDialog({
+      title: "Tolak Permintaan Mutasi?",
+      description:
+        "Apakah kamu yakin ingin menolak permintaan mutasi ini?",
+      confirmText: "Ya, Tolak",
+      variant: "danger",
+    });
+
+    if (!confirmed) return;
 
     setMessage("");
 
     startTransition(async () => {
       const result = await rejectMutation(
         mutationId,
-        rejectionNotes,
+        rejectionNotes
       );
 
       setMessage(result.message);
@@ -79,14 +94,16 @@ export default function MutationDetailActions({
     });
   }
 
-  function handleComplete() {
-    if (
-      !window.confirm(
-        "Selesaikan mutasi ini? Stok akan langsung dipindahkan dari lokasi asal ke lokasi tujuan.",
-      )
-    ) {
-      return;
-    }
+  async function handleComplete() {
+    const confirmed = await confirmDialog({
+      title: "Selesaikan Mutasi?",
+      description:
+        "Selesaikan mutasi ini? Stok akan langsung dipindahkan dari lokasi asal ke lokasi tujuan.\n\nPastikan kembali seluruh data pemindahan sebelum melanjutkan.",
+      confirmText: "Ya, Pindahkan Stok",
+      variant: "warning",
+    });
+
+    if (!confirmed) return;
 
     setMessage("");
 
@@ -123,9 +140,15 @@ export default function MutationDetailActions({
           }`}
         >
           {isError ? (
-            <AlertTriangle size={17} className="mt-0.5 shrink-0" />
+            <AlertTriangle
+              size={17}
+              className="mt-0.5 shrink-0"
+            />
           ) : (
-            <CheckCircle2 size={17} className="mt-0.5 shrink-0" />
+            <CheckCircle2
+              size={17}
+              className="mt-0.5 shrink-0"
+            />
           )}
 
           <p>{message}</p>

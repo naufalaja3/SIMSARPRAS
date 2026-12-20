@@ -1,6 +1,7 @@
+
 "use client";
 
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   Plus,
@@ -53,7 +54,9 @@ type Props = {
   rooms: FormRoom[];
 };
 
-function getSourceLabel(location: FormAsset["stockLocations"][number]) {
+function getSourceLabel(
+  location: FormAsset["stockLocations"][number],
+) {
   if (!location.room) {
     return "Belum ditempatkan (UNASSIGNED)";
   }
@@ -67,10 +70,14 @@ export default function MutationCreateForm({
 }: Props) {
   const router = useRouter();
 
+  // ID stabil antara server dan client.
+  const initialId = useId();
+
   const [isPending, startTransition] = useTransition();
 
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
+
   const [mutationDate, setMutationDate] = useState(
     new Date().toLocaleDateString("en-CA"),
   );
@@ -78,20 +85,21 @@ export default function MutationCreateForm({
   const [items, setItems] = useState<FormItem[]>(() => {
     const firstAsset = assets[0];
     const firstLocation = firstAsset?.stockLocations[0];
-    const firstRoom = rooms.find(
-      (room) => room.id !== firstLocation?.roomId,
-    );
 
-    if (!firstAsset || !firstLocation || !firstRoom) {
+    if (!firstAsset || !firstLocation) {
       return [];
     }
 
+    const firstRoom = rooms.find(
+      (room) => room.id !== firstLocation.roomId,
+    );
+
     return [
       {
-        id: crypto.randomUUID(),
+        id: initialId,
         assetId: firstAsset.id,
         fromRoomId: firstLocation.roomId ?? "",
-        toRoomId: firstRoom.id,
+        toRoomId: firstRoom?.id ?? "",
         quantity: 1,
         notes: "",
       },
@@ -107,6 +115,13 @@ export default function MutationCreateForm({
 
   function getLocations(assetId: string) {
     return getAsset(assetId)?.stockLocations ?? [];
+  }
+
+  function getSelectedLocation(item: FormItem) {
+    return getLocations(item.assetId).find(
+      (location) =>
+        (location.roomId ?? "") === item.fromRoomId,
+    );
   }
 
   function updateItem(
@@ -126,18 +141,19 @@ export default function MutationCreateForm({
     const firstAsset = assets[0];
     const firstLocation = firstAsset?.stockLocations[0];
 
-    const firstRoom = rooms.find(
-      (room) => room.id !== firstLocation?.roomId,
-    );
-
-    if (!firstAsset || !firstLocation || !firstRoom) {
+    if (!firstAsset || !firstLocation) {
       setErrorMessage(
-        "Tidak tersedia kombinasi aset dan ruangan untuk item baru.",
+        "Belum ada aset dengan stok tersedia untuk dimutasi.",
       );
       return;
     }
 
+    const firstRoom = rooms.find(
+      (room) => room.id !== firstLocation.roomId,
+    );
+
     setErrorMessage("");
+    setSuccessMessage("");
 
     setItems((current) => [
       ...current,
@@ -145,7 +161,7 @@ export default function MutationCreateForm({
         id: crypto.randomUUID(),
         assetId: firstAsset.id,
         fromRoomId: firstLocation.roomId ?? "",
-        toRoomId: firstRoom.id,
+        toRoomId: firstRoom?.id ?? "",
         quantity: 1,
         notes: "",
       },
@@ -156,6 +172,8 @@ export default function MutationCreateForm({
     setItems((current) =>
       current.filter((item) => item.id !== itemId),
     );
+
+    setErrorMessage("");
   }
 
   function changeAsset(itemId: string, assetId: string) {
@@ -174,15 +192,46 @@ export default function MutationCreateForm({
       toRoomId: destination?.id ?? "",
       quantity: 1,
     });
+
+    setErrorMessage("");
+  }
+
+  function changeSource(
+    itemId: string,
+    assetId: string,
+    roomId: string,
+  ) {
+    const location = getLocations(assetId).find(
+      (entry) => (entry.roomId ?? "") === roomId,
+    );
+
+    if (!location) return;
+
+    setItems((current) =>
+      current.map((item) => {
+        if (item.id !== itemId) return item;
+
+        const destination = rooms.find(
+          (room) => room.id !== location.roomId,
+        );
+
+        return {
+          ...item,
+          fromRoomId: location.roomId ?? "",
+          toRoomId:
+            item.toRoomId === location.roomId
+              ? destination?.id ?? ""
+              : item.toRoomId,
+          quantity: 1,
+        };
+      }),
+    );
+
+    setErrorMessage("");
   }
 
   function getMaximumQuantity(item: FormItem) {
-    const location = getLocations(item.assetId).find(
-      (entry) =>
-        (entry.roomId ?? "") === item.fromRoomId,
-    );
-
-    return location?.availableQuantity ?? 0;
+    return getSelectedLocation(item)?.availableQuantity ?? 0;
   }
 
   function validateForm() {
@@ -207,16 +256,6 @@ export default function MutationCreateForm({
         return "Aset tidak ditemukan.";
       }
 
-      if (!item.fromRoomId) {
-        const location = asset.stockLocations.find(
-          (entry) => entry.roomId === null,
-        );
-
-        if (!location) {
-          return `Lokasi asal ${asset.assetCode} tidak valid.`;
-        }
-      }
-
       const source = asset.stockLocations.find(
         (entry) =>
           (entry.roomId ?? "") === item.fromRoomId,
@@ -232,6 +271,14 @@ export default function MutationCreateForm({
 
       if (item.fromRoomId === item.toRoomId) {
         return `Ruangan asal dan tujuan ${asset.assetCode} tidak boleh sama.`;
+      }
+
+      const destinationExists = rooms.some(
+        (room) => room.id === item.toRoomId,
+      );
+
+      if (!destinationExists) {
+        return `Ruangan tujuan ${asset.assetCode} tidak valid.`;
       }
 
       if (
@@ -264,7 +311,9 @@ export default function MutationCreateForm({
     return "";
   }
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  function handleSubmit(
+    event: React.FormEvent<HTMLFormElement>,
+  ) {
     event.preventDefault();
 
     setErrorMessage("");
@@ -428,7 +477,7 @@ export default function MutationCreateForm({
           <button
             type="button"
             onClick={addItem}
-            disabled={isPending}
+            disabled={isPending || assets.length === 0}
             className="inline-flex items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
           >
             <Plus size={17} />
@@ -513,9 +562,11 @@ export default function MutationCreateForm({
                       id={`source-${item.id}`}
                       value={item.fromRoomId}
                       onChange={(event) =>
-                        updateItem(item.id, {
-                          fromRoomId: event.target.value,
-                        })
+                        changeSource(
+                          item.id,
+                          item.assetId,
+                          event.target.value,
+                        )
                       }
                       disabled={isPending}
                       className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
@@ -551,10 +602,15 @@ export default function MutationCreateForm({
                       disabled={isPending}
                       className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                     >
+                      <option value="">
+                        Pilih ruangan tujuan
+                      </option>
+
                       {rooms.map((room) => (
                         <option
                           key={room.id}
                           value={room.id}
+                          disabled={room.id === item.fromRoomId}
                         >
                           {room.buildingName} - {room.name} ({room.code})
                         </option>
@@ -582,8 +638,14 @@ export default function MutationCreateForm({
                       value={item.quantity}
                       onChange={(event) =>
                         updateItem(item.id, {
-                          quantity: Number(event.target.value),
+                          quantity:
+                            event.target.value === ""
+                              ? 0
+                              : Number(event.target.value),
                         })
+                      }
+                      onWheel={(event) =>
+                        event.currentTarget.blur()
                       }
                       disabled={isPending}
                       className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
@@ -658,10 +720,12 @@ export default function MutationCreateForm({
 
             <span>
               Total unit:{" "}
-              {items.reduce(
-                (total, item) => total + (item.quantity || 0),
-                0,
-              ).toLocaleString("id-ID")}
+              {items
+                .reduce(
+                  (total, item) => total + (item.quantity || 0),
+                  0,
+                )
+                .toLocaleString("id-ID")}
             </span>
           </div>
         </div>

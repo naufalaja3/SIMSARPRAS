@@ -192,7 +192,11 @@ export async function createAsset(formData: FormData) {
 
     quantity = parsedQuantity;
   }
-
+  console.log("[CREATE ASSET DEBUG]", {
+  trackingTypeValue,
+  quantityValue,
+  quantity,
+  });
   const validConditions = [
     "GOOD",
     "MINOR_DAMAGE",

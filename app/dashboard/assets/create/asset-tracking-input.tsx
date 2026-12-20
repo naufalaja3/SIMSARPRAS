@@ -52,6 +52,7 @@ export default function AssetTrackingInput() {
             step="1"
             defaultValue="1"
             required
+            onWheel={(event) => event.currentTarget.blur()}
             className={inputClass}
           />
 
